@@ -110,8 +110,12 @@ A centralized control plane manages multiple Kubernetes clusters. Each cluster r
 
 ## Project Status
 
-TracePulse is currently in the design and architecture planning stage.
+This repository currently contains project planning and architecture documentation. The application source is being brought into this repository in feature-based increments. The capabilities described above are the intended product scope; their presence in this repository and their verification should be documented as each feature is added.
 
-The initial development milestone focuses on implementing rule-based autoscaling, Prometheus integration, PostgreSQL health monitoring, database-aware scaling decisions, and Kubernetes Deployment replica management.
+The project plan and proposed feature ownership are described in [PROJECT_PLAN.md](project-planning/PROJECT_PLAN.md).
 
-Future milestones will introduce advanced capabilities such as predictive scaling, enhanced multi-cluster management, and more sophisticated workload optimization.
+## Imported project files
+
+The following files are present in this repository. The application remains incomplete and has not yet been verified here.
+
+- Maven project configuration.
