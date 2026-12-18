@@ -119,3 +119,5 @@ The project plan and proposed feature ownership are described in [PROJECT_PLAN.m
 The following files are present in this repository. The application remains incomplete and has not yet been verified here.
 
 - Maven project configuration.
+
+- Application configuration.

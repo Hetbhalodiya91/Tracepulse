@@ -1,0 +1,82 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: tracepulse-server
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+  task:
+    scheduling:
+      pool:
+        size: 3
+  datasource:
+    url: ${TRACEPULSE_DB_URL:jdbc:postgresql://localhost:5433/tracepulse}
+    username: ${TRACEPULSE_DB_USER:tracepulse}
+    password: ${TRACEPULSE_DB_PASSWORD:tracepulse_dev_password}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  mail:
+    host: ${TRACEPULSE_SMTP_HOST:localhost}
+    port: ${TRACEPULSE_SMTP_PORT:1025}
+    username: ${TRACEPULSE_SMTP_USERNAME:}
+    password: ${TRACEPULSE_SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+          auth: ${TRACEPULSE_SMTP_AUTH:false}
+          starttls:
+            enable: ${TRACEPULSE_SMTP_STARTTLS:false}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  health:
+    mail:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+tracepulse:
+  alerts:
+    webhook-cluster-id: ${TRACEPULSE_ALERT_WEBHOOK_CLUSTER_ID:${TRACEPULSE_MONITORED_DB_CLUSTER_ID:}}
+    webhook-url: ${TRACEPULSE_ALERT_WEBHOOK_URL:}
+    slack-url: ${TRACEPULSE_SLACK_WEBHOOK_URL:}
+  database-monitor:
+    cluster-id: ${TRACEPULSE_MONITORED_DB_CLUSTER_ID:}
+    url: ${TRACEPULSE_MONITORED_DB_URL:}
+    user: ${TRACEPULSE_MONITORED_DB_USER:}
+    password: ${TRACEPULSE_MONITORED_DB_PASSWORD:}
+    connection-headroom: ${TRACEPULSE_MONITORED_DB_HEADROOM:5}
+    default-connections-per-pod: ${TRACEPULSE_MONITORED_DB_CONNECTIONS_PER_POD:0}
+    exporter-instance: ${TRACEPULSE_POSTGRES_EXPORTER_INSTANCE:}
+    alert-from: ${TRACEPULSE_DB_ALERT_FROM:tracepulse@localhost}
+  prometheus:
+    url: ${TRACEPULSE_PROMETHEUS_URL:http://localhost:9090}
+  intelligence:
+    enabled: ${TRACEPULSE_INTELLIGENCE_ENABLED:true}
+    rollouts-enabled: ${TRACEPULSE_ROLLOUT_ACTIONS_ENABLED:false}
+    automatic-recovery-enabled: ${TRACEPULSE_AUTOMATIC_RECOVERY_ENABLED:false}
+    predictive-automation-enabled: ${TRACEPULSE_PREDICTIVE_AUTOMATION_ENABLED:false}
+    prometheus-url: ${TRACEPULSE_INTELLIGENCE_PROMETHEUS_URL:${tracepulse.prometheus.url}}
+  security:
+    allow-direct-clusters: ${TRACEPULSE_ALLOW_DIRECT_CLUSTERS:true}
+    jwt-secret: ${TRACEPULSE_JWT_SECRET:tracepulse-dev-secret-key-change-in-production-2026-min-32-bytes}
+    jwt-expiration-ms: ${TRACEPULSE_JWT_EXPIRATION_MS:86400000}
+    agent-token: ${TRACEPULSE_AGENT_TOKEN:}
+    cors-allowed-origins: ${TRACEPULSE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}

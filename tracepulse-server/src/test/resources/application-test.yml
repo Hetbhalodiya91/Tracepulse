@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:tracepulse_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+tracepulse:
+  security:
+    jwt-secret: tracepulse-test-secret-key-at-least-thirty-two-bytes-long-123456
+    jwt-expiration-ms: 3600000
+    agent-token: test-agent-secret

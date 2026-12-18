@@ -1,0 +1,12 @@
+**
+!tracepulse-server/
+!tracepulse-server/target/
+!tracepulse-server/target/tracepulse-server-0.1.0-SNAPSHOT.jar
+!tracepulse-agent/
+!tracepulse-agent/target/
+!tracepulse-agent/target/tracepulse-agent-0.1.0-SNAPSHOT-exec.jar
+!tracepulse-web/
+!tracepulse-web/dist/
+!tracepulse-web/dist/**
+!deploy/
+!deploy/nginx.conf.template

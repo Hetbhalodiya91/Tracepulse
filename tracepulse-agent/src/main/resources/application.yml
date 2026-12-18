@@ -1,0 +1,42 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: tracepulse-agent
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+tracepulse:
+  database-monitor:
+    url: ${TRACEPULSE_MONITORED_DB_URL:}
+    user: ${TRACEPULSE_MONITORED_DB_USER:}
+    password: ${TRACEPULSE_MONITORED_DB_PASSWORD:}
+    connection-headroom: ${TRACEPULSE_MONITORED_DB_HEADROOM:5}
+  prometheus:
+    url: ${TRACEPULSE_PROMETHEUS_URL:http://localhost:9090}
+    cluster: ${TRACEPULSE_PROMETHEUS_CLUSTER:}
+  agent:
+    http-api-enabled: ${TRACEPULSE_AGENT_HTTP_API_ENABLED:true}
+    operator-enabled: ${TRACEPULSE_OPERATOR_ENABLED:false}
+    operator-namespace: ${TRACEPULSE_OPERATOR_NAMESPACE:}
+    agent-id: ${TRACEPULSE_AGENT_ID:local-agent-01}
+    cluster-name: ${TRACEPULSE_CLUSTER_NAME:tracepulse-local}
+    cluster-id: ${TRACEPULSE_AGENT_CLUSTER_ID:}
+    mode: ${TRACEPULSE_AGENT_MODE:SIMULATED}
+    kubeconfig-path: ${TRACEPULSE_KUBECONFIG_PATH:}
+    kube-context: ${TRACEPULSE_KUBE_CONTEXT:}
+    server-url: ${TRACEPULSE_SERVER_URL:}
+    agent-token: ${TRACEPULSE_AGENT_TOKEN:}
+    heartbeat-interval-ms: 15000
