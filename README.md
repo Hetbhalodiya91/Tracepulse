@@ -127,3 +127,5 @@ The following files are present in this repository. The application remains inco
 - Metrics and scaling models.
 
 - Authentication and security files for the server and sign-in page have been added; this feature has not yet been tested in this repository.
+
+- Organization, user and membership data files and the initial database migration have been added; they have not yet been tested in this repository.
