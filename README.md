@@ -125,3 +125,5 @@ The following files are present in this repository. The application remains inco
 - Cluster and agent models.
 
 - Metrics and scaling models.
+
+- Authentication and security files for the server and sign-in page have been added; this feature has not yet been tested in this repository.
