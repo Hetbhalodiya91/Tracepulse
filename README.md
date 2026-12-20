@@ -131,3 +131,5 @@ The following files are present in this repository. The application remains inco
 - Organization, user and membership data files and the initial database migration have been added; they have not yet been tested in this repository.
 
 - Kubernetes cluster adapter files and their tests have been added; they have not yet been tested in this repository.
+
+- Cluster registration and workload discovery files have been added; they have not yet been tested in this repository.
