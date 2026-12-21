@@ -137,3 +137,5 @@ The following files are present in this repository. The application remains inco
 - Agent enrollment and synchronization files have been added; they have not yet been tested in this repository.
 
 - Prometheus configuration and workload metrics collection files have been added; they have not yet been tested in this repository.
+
+- Live metrics API, stream and dashboard files have been added; they have not yet been tested in this repository.
