@@ -1,0 +1,63 @@
+groups:
+  - name: tracepulse-workloads
+    rules:
+      - record: tracepulse:pod_workload
+        expr: |
+          max by (cluster, namespace, pod, workload) (
+            label_replace(
+              max by (cluster, namespace, pod, replicaset) (
+                label_replace(kube_pod_owner{owner_kind="ReplicaSet",owner_is_controller="true"}, "replicaset", "$1", "owner_name", "(.+)")
+              ) * on (cluster, namespace, replicaset) group_left(owner_name)
+              max by (cluster, namespace, replicaset, owner_name) (
+                kube_replicaset_owner{owner_kind="Deployment",owner_is_controller="true"}
+              ),
+              "workload", "$1", "owner_name", "(.+)"
+            )
+          )
+      - record: tracepulse:pod_cpu_usage_cores
+        expr: |
+          sum by (cluster, namespace, pod) (
+            max by (cluster, namespace, pod, container) (
+              rate(container_cpu_usage_seconds_total{container!="",container!="POD",image!=""}[2m])
+            )
+          )
+      - record: tracepulse:pod_cpu_requests_cores
+        expr: |
+          sum by (cluster, namespace, pod) (
+            max by (cluster, namespace, pod, container) (
+              kube_pod_container_resource_requests{resource="cpu",unit="core"}
+            )
+          )
+      - record: tracepulse:workload_cpu_percent
+        expr: |
+          100 * sum by (cluster, namespace, workload) (
+            tracepulse:pod_cpu_usage_cores * on (cluster, namespace, pod) group_left(workload)
+            tracepulse:pod_workload
+          ) / (
+            sum by (cluster, namespace, workload) (
+              (tracepulse:pod_cpu_requests_cores and on (cluster, namespace, pod) tracepulse:pod_cpu_usage_cores)
+              * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+            ) > 0
+          )
+      - record: tracepulse:workload_memory_bytes
+        expr: |
+          sum by (cluster, namespace, workload) (
+            sum by (cluster, namespace, pod) (
+              max by (cluster, namespace, pod, container) (
+                container_memory_working_set_bytes{container!="",container!="POD",image!=""}
+              )
+            ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      # Oldest contributing cAdvisor scrape, not the recording-rule evaluation time.
+      - record: tracepulse:workload_cpu_scraped_at_seconds
+        expr: |
+          min by (cluster, namespace, workload) (
+            timestamp(container_cpu_usage_seconds_total{container!="",container!="POD",image!=""})
+            * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_memory_scraped_at_seconds
+        expr: |
+          min by (cluster, namespace, workload) (
+            timestamp(container_memory_working_set_bytes{container!="",container!="POD",image!=""})
+            * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )

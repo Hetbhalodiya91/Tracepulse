@@ -135,3 +135,5 @@ The following files are present in this repository. The application remains inco
 - Cluster registration and workload discovery files have been added; they have not yet been tested in this repository.
 
 - Agent enrollment and synchronization files have been added; they have not yet been tested in this repository.
+
+- Prometheus configuration and workload metrics collection files have been added; they have not yet been tested in this repository.
