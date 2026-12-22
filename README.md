@@ -143,3 +143,5 @@ The following files are present in this repository. The application remains inco
 - PostgreSQL monitoring and incident view files have been added; they have not yet been tested in this repository.
 
 - Shared scaling rules and their test have been added; the test has not yet been run in this repository.
+
+- Notification channel files and dashboard panel have been added; delivery has not yet been tested in this repository.
