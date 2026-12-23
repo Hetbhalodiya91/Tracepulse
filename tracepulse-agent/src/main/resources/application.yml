@@ -1,5 +1,7 @@
 server:
   port: 8081
+  address: 127.0.0.1
+  shutdown: graceful
 
 spring:
   application:
@@ -19,6 +21,8 @@ management:
         include: health,info,prometheus
 
 tracepulse:
+  metrics:
+    query-cache-ms: ${TRACEPULSE_METRICS_QUERY_CACHE_MS:1000}
   database-monitor:
     url: ${TRACEPULSE_MONITORED_DB_URL:}
     user: ${TRACEPULSE_MONITORED_DB_USER:}
@@ -28,7 +32,7 @@ tracepulse:
     url: ${TRACEPULSE_PROMETHEUS_URL:http://localhost:9090}
     cluster: ${TRACEPULSE_PROMETHEUS_CLUSTER:}
   agent:
-    http-api-enabled: ${TRACEPULSE_AGENT_HTTP_API_ENABLED:true}
+    http-api-enabled: ${TRACEPULSE_AGENT_HTTP_API_ENABLED:false}
     operator-enabled: ${TRACEPULSE_OPERATOR_ENABLED:false}
     operator-namespace: ${TRACEPULSE_OPERATOR_NAMESPACE:}
     agent-id: ${TRACEPULSE_AGENT_ID:local-agent-01}
