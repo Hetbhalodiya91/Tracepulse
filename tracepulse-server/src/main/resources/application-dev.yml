@@ -1,0 +1,9 @@
+server:
+  address: 127.0.0.1
+spring:
+  datasource:
+    password: ${TRACEPULSE_DB_PASSWORD:tracepulse_dev_password}
+
+tracepulse:
+  security:
+    secure-cookie: false
