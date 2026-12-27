@@ -27,7 +27,9 @@ public class AuthService {
     private final MembershipRepository membershipRepository;
     private final ClusterRepository clusterRepository;
     private final PasswordEncoder passwordEncoder;
+    private final String dummyPasswordHash;
     private final JwtService jwtService;
+    private final io.tracepulse.server.security.AuthenticatorService mfa;
     private final AuditService auditService;
     private final ClusterWorkloadService clusterWorkloadService;
 
@@ -38,6 +40,7 @@ public class AuthService {
             ClusterRepository clusterRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
+            io.tracepulse.server.security.AuthenticatorService mfa,
             AuditService auditService,
             ClusterWorkloadService clusterWorkloadService
     ) {
@@ -46,7 +49,9 @@ public class AuthService {
         this.membershipRepository = membershipRepository;
         this.clusterRepository = clusterRepository;
         this.passwordEncoder = passwordEncoder;
+        this.dummyPasswordHash = passwordEncoder.encode(java.util.UUID.randomUUID().toString());
         this.jwtService = jwtService;
+        this.mfa = mfa;
         this.auditService = auditService;
         this.clusterWorkloadService = clusterWorkloadService;
     }
@@ -97,16 +102,27 @@ public class AuthService {
         return new AuthResult(jwtService.generateToken(principal), principal, org.getName());
     }
 
-    public AuthResult login(String email, String password) {
-        UserEntity user = userRepository.findByEmailIgnoreCase(email.trim())
-                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
-
-        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+    public UserEntity verifyPassword(String email, String password) {
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("Invalid email or password.");
+        }
+        UserEntity user = userRepository.findByEmailIgnoreCase(email.trim()).orElse(null);
+        // Perform the same password check even when the account does not exist.
+        String hash = user == null ? dummyPasswordHash : user.getPasswordHash();
+        if (!passwordEncoder.matches(password, hash) || user == null) {
             throw new IllegalArgumentException("Invalid email or password.");
         }
 
+        return user;
+    }
+
+    @Transactional
+    public AuthResult login(String email, String password, String code) {
+        UserEntity user = verifyPassword(email, password);
+        mfa.verify(user.getId(), code, false);
         MembershipEntity membership = membershipRepository.findFirstByUserIdOrderByCreatedAtAsc(user.getId())
                 .orElseThrow(() -> new IllegalStateException("User has no organization membership."));
+        if ("DISABLED".equals(membership.getRole())) throw new IllegalArgumentException("Invalid email or password.");
         OrganizationEntity org = organizationRepository.findById(membership.getOrganizationId())
                 .orElseThrow(() -> new IllegalStateException("Organization not found."));
 

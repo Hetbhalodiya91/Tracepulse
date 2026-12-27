@@ -16,6 +16,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
+import io.tracepulse.server.security.JwtService;
+import org.springframework.http.ResponseCookie;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +29,19 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
+
+    @Autowired private JwtService jwt;
+    @Value("${tracepulse.security.secure-cookie:true}") private boolean secureCookie;
+
+    private ResponseEntity<?> session(AuthService.AuthResult auth, String browser) {
+        if (!"new".equals(browser)) return ResponseEntity.ok(auth);
+        var claims = jwt.claims(auth.token());
+        var cookie = ResponseCookie.from("tp_session", auth.token()).httpOnly(true)
+                .secure(secureCookie).sameSite("Strict").path("/api/v1").build();
+        return ResponseEntity.ok().header("Set-Cookie", cookie.toString()).body(Map.of(
+                "user", auth.user(), "organizationName", auth.organizationName(),
+                "sessionId", claims.getId(), "expiresAt", claims.getExpiration().getTime()));
+    }
 
     private final AuthService authService;
     private final OrganizationRepository organizationRepository;
@@ -52,22 +69,24 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<AuthService.AuthResult> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request,
+            @RequestHeader(value="X-TracePulse-Session", required=false) String browser) {
         if (code.isBlank() ? !open : request.registrationCode() == null || !MessageDigest.isEqual(
                 code.getBytes(StandardCharsets.UTF_8), request.registrationCode().getBytes(StandardCharsets.UTF_8))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is closed or the registration code is invalid");
         }
-        return ResponseEntity.ok(authService.register(
+        return session(authService.register(
                 request.fullName(),
                 request.email(),
                 request.password(),
                 request.organizationName()
-        ));
+        ), browser);
     }
 
     @PostMapping("/login")
-    public ResponseEntity<AuthService.AuthResult> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok(authService.login(request.email(), request.password()));
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request,
+            @RequestHeader(value="X-TracePulse-Session", required=false) String browser) {
+        return session(authService.login(request.email(), request.password(), request.code()), browser);
     }
 
     @GetMapping("/me")
@@ -91,8 +110,9 @@ public class AuthController {
     }
 
     public record LoginRequest(
-            @NotBlank @Email String email,
-            @NotBlank String password
+            @NotBlank @Email @Size(max = 255) String email,
+            @NotBlank @Size(max = 128) String password,
+            @Size(max = 32) String code
     ) {
     }
 }

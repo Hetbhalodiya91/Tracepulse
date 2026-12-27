@@ -8,9 +8,9 @@ import java.util.List;
 public class SecurityProperties {
 
     private String jwtSecret;
-    private long jwtExpirationMs = 86_400_000L;
+    private long jwtExpirationMs = 3_600_000L;
     private String agentToken = "";
-    private List<String> corsAllowedOrigins = List.of("http://localhost:5173", "http://127.0.0.1:5173");
+    private List<String> corsAllowedOrigins = List.of();
 
     public String getJwtSecret() {
         return jwtSecret;

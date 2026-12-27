@@ -43,10 +43,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith("Bearer ")) {
-            String token = header.substring(7).trim();
+        String token = header != null && header.startsWith("Bearer ") ? header.substring(7).trim() : null;
+        boolean browser = header == null;
+        if (browser && request.getCookies() != null) {
+            for (var cookie : request.getCookies()) {
+                if ("tp_session".equals(cookie.getName())) token = cookie.getValue();
+            }
+        }
+        if (token != null) {
             try {
-                AuthenticatedUser user = jwtService.parseToken(token);
+                var claims = jwtService.claims(token);
+                // Browser requests must present a matching non-cookie session ID.
+                if (browser && !java.util.Objects.equals(claims.getId(), request.getHeader("X-TracePulse-Session"))) {
+                    throw new JwtException("Session mismatch");
+                }
+                AuthenticatedUser user = jwtService.parseToken(claims);
+                request.setAttribute("sessionId", claims.getId());
                 var membership = membershipRepository.findByUserIdAndOrganizationId(user.userId(), user.organizationId());
                 if (membership.isPresent() && membership.get().getRole().equals(user.role())) {
                     var auth = new UsernamePasswordAuthenticationToken(

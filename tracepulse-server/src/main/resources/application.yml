@@ -1,5 +1,6 @@
 server:
   port: 8080
+  shutdown: graceful
 
 spring:
   application:
@@ -14,7 +15,7 @@ spring:
   datasource:
     url: ${TRACEPULSE_DB_URL:jdbc:postgresql://localhost:5433/tracepulse}
     username: ${TRACEPULSE_DB_USER:tracepulse}
-    password: ${TRACEPULSE_DB_PASSWORD:tracepulse_dev_password}
+    password: ${TRACEPULSE_DB_PASSWORD:}
   jpa:
     hibernate:
       ddl-auto: validate
@@ -53,7 +54,14 @@ management:
         include: health,info,prometheus
 
 tracepulse:
+  metrics:
+    interval-ms: ${TRACEPULSE_METRICS_INTERVAL_MS:500}
+    inventory-cache-ms: ${TRACEPULSE_METRICS_INVENTORY_CACHE_MS:1000}
+    query-cache-ms: ${TRACEPULSE_METRICS_QUERY_CACHE_MS:1000}
   alerts:
+    website-email: ${TRACEPULSE_WEBSITE_EMAIL:false}
+    website-webhook-host: ${TRACEPULSE_WEBSITE_WEBHOOK_HOST_ID:}
+    website-webhook: ${TRACEPULSE_WEBSITE_WEBHOOK_URL:}
     webhook-cluster-id: ${TRACEPULSE_ALERT_WEBHOOK_CLUSTER_ID:${TRACEPULSE_MONITORED_DB_CLUSTER_ID:}}
     webhook-url: ${TRACEPULSE_ALERT_WEBHOOK_URL:}
     slack-url: ${TRACEPULSE_SLACK_WEBHOOK_URL:}
@@ -75,8 +83,21 @@ tracepulse:
     predictive-automation-enabled: ${TRACEPULSE_PREDICTIVE_AUTOMATION_ENABLED:false}
     prometheus-url: ${TRACEPULSE_INTELLIGENCE_PROMETHEUS_URL:${tracepulse.prometheus.url}}
   security:
-    allow-direct-clusters: ${TRACEPULSE_ALLOW_DIRECT_CLUSTERS:true}
-    jwt-secret: ${TRACEPULSE_JWT_SECRET:tracepulse-dev-secret-key-change-in-production-2026-min-32-bytes}
-    jwt-expiration-ms: ${TRACEPULSE_JWT_EXPIRATION_MS:86400000}
+    allow-direct-clusters: ${TRACEPULSE_ALLOW_DIRECT_CLUSTERS:false}
+    registration-code: ${TRACEPULSE_REGISTRATION_CODE:}
+    jwt-secret: ${TRACEPULSE_JWT_SECRET:}
+    jwt-expiration-ms: ${TRACEPULSE_JWT_EXPIRATION_MS:3600000}
     agent-token: ${TRACEPULSE_AGENT_TOKEN:}
+    cors-allowed-origins: ${TRACEPULSE_CORS_ORIGINS:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "dev | local | test"
+tracepulse:
+  security:
+    allow-direct-clusters: ${TRACEPULSE_ALLOW_DIRECT_CLUSTERS:true}
     cors-allowed-origins: ${TRACEPULSE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+    open-registration: true
+    jwt-secret: ${TRACEPULSE_JWT_SECRET:${random.uuid}}
