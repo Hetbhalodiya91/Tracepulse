@@ -1,4 +1,11 @@
-import type { DatabaseHealth } from '../types/api';
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Database, Search } from 'lucide-react';
+import { api } from '../services/api';
+import { useAuthStore } from '../stores/authStore';
+import type { Cluster, DatabaseHealth, Incident } from '../types/api';
+import { usePagination } from './Pagination';
+import { EmptyState, PanelSkeleton, SlideOverDrawer, StatusBadge, type StatusTone } from './ui';
 
 function DatabaseActivity({ activity: a }: Pick<DatabaseHealth, 'activity'>) {
   if (!a) return null;
@@ -11,15 +18,6 @@ function DatabaseActivity({ activity: a }: Pick<DatabaseHealth, 'activity'>) {
     </div>
   );
 }
-
-import { usePagination } from './Pagination';
-import { useAuthStore } from '../stores/authStore';
-import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Database, Search } from 'lucide-react';
-import { api } from '../services/api';
-import type { Cluster, Incident } from '../types/api';
-import { EmptyState, PanelSkeleton, SlideOverDrawer, StatusBadge, type StatusTone } from './ui';
 
 const databaseStatus = {
   UNCONFIGURED: 'PostgreSQL monitoring is not configured for this cluster.',
@@ -134,6 +132,7 @@ export function IncidentsView({ clusters, clusterId }: { clusters: Cluster[]; cl
         <section className="space-y-2.5">
           <button
             type="button"
+            aria-expanded={dbExpanded}
             onClick={() => setDbExpanded((v) => !v)}
             className="flex items-center gap-1.5 text-sm font-semibold text-white"
           >
@@ -207,7 +206,7 @@ export function IncidentsView({ clusters, clusterId }: { clusters: Cluster[]; cl
         {allIncidents.length > 0 && (
           <span className="tp-search min-h-9 max-w-md">
             <Search size={14} aria-hidden="true" />
-            <input type="search" placeholder="Search incidents by summary, rule, or DB" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="search" aria-label="Search incidents" placeholder="Search incidents by summary, rule, or DB" value={search} onChange={(e) => setSearch(e.target.value)} />
           </span>
         )}
 
@@ -229,8 +228,7 @@ export function IncidentsView({ clusters, clusterId }: { clusters: Cluster[]; cl
           {page.rows.map((incident) => (
             <article
               key={incident.id}
-              className="tp-panel cursor-pointer p-4 transition-colors hover:border-[var(--tp-accent-border)]"
-              onClick={() => setSelected(incident)}
+              className="tp-panel p-4 transition-colors hover:border-[var(--tp-accent-border)]"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -238,7 +236,13 @@ export function IncidentsView({ clusters, clusterId }: { clusters: Cluster[]; cl
                     <AlertTriangle size={13} aria-hidden="true" />
                     {incident.ruleCode} · {clusterName(incident.clusterId)}
                   </p>
-                  <h3 className="mt-1 font-semibold text-white">{incident.summary}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(incident)}
+                    className="mt-1 text-left font-semibold text-white hover:underline focus-visible:outline-2"
+                  >
+                    {incident.summary}
+                  </button>
                   <p className="mt-0.5 text-xs text-slate-400">
                     Database: {incident.databaseTarget || 'default'} · {incident.occurrences} {incident.occurrences === 1 ? 'occurrence' : 'occurrences'}
                   </p>
@@ -252,14 +256,17 @@ export function IncidentsView({ clusters, clusterId }: { clusters: Cluster[]; cl
                   </StatusBadge>
                 </div>
               </div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 {incident.acknowledgedAt ? (
                   <p className="text-xs text-emerald-300">Acknowledged by {incident.acknowledgedBy}</p>
-                ) : canAcknowledge && (
+                ) : canAcknowledge ? (
                   <button type="button" onClick={() => confirm.mutate(incident.id)} disabled={confirm.isPending} className="tp-button min-h-8 px-3 text-xs">
                     Acknowledge
                   </button>
-                )}
+                ) : <span />}
+                <button type="button" onClick={() => setSelected(incident)} className="text-xs font-medium hover:underline" style={{ color: 'var(--tp-accent-text)' }}>
+                  Details
+                </button>
               </div>
             </article>
           ))}
@@ -287,8 +294,8 @@ export function IncidentsView({ clusters, clusterId }: { clusters: Cluster[]; cl
       >
         {selected && (
           <div className="space-y-4 text-xs">
-            <StatusBadge dot tone={selected.resolvedAt ? 'success' : 'warning'}>
-              {selected.resolvedAt ? 'Resolved' : 'Open'} · {selected.occurrences} occurrence(s)
+            <StatusBadge dot tone={selected.resolvedAt ? 'success' : selected.acknowledgedAt ? 'primary' : 'warning'}>
+              {selected.resolvedAt ? 'Resolved' : selected.acknowledgedAt ? 'Acknowledged' : 'Open'} · {selected.occurrences} occurrence(s)
             </StatusBadge>
             <div className="rounded-lg border p-3" style={{ borderColor: 'var(--tp-border)', background: 'var(--tp-field)' }}>
               <p className="font-semibold text-white">Recommendation</p>

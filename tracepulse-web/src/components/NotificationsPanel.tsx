@@ -256,6 +256,11 @@ export function NotificationsPanel({ onStatus }: NotificationsPanelProps) {
         </div>
 
         {channelsQuery.isLoading && <PanelSkeleton rows={2} label="Loading channels…" />}
+        {channelsQuery.error && (
+          <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-sm text-red-200">
+            {(channelsQuery.error as Error).message}
+          </div>
+        )}
         {channelsQuery.data && channelsQuery.data.length === 0 && (
           <EmptyState
             icon={<Mail size={20} />}

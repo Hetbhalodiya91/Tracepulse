@@ -1,0 +1,25 @@
+syntax = "proto3";
+// Timestamps are Unix milliseconds. Each Frame has a big-endian uint32 length prefix.
+message Frame {
+  string clusterId = 1;
+  int64 timestamp = 2;
+  optional double collectionDurationMs = 3;
+  repeated Row workloads = 4;
+  repeated int64 sampleTimes = 5 [packed=false];
+}
+message Row {
+  string workloadId = 1;
+  string namespace = 2;
+  string name = 3;
+  int64 timestamp = 4;
+  optional double cpuPercent = 5;
+  optional double memoryBytes = 6;
+  optional double requestsPerSecond = 7;
+  optional double p95LatencyMs = 8;
+  int32 desiredReplicas = 9;
+  int32 readyReplicas = 10;
+  optional int64 lastRequestCompletedAt = 11;
+  optional int64 requestScrapedAt = 12;
+  optional int64 cpuScrapedAt = 13;
+  optional int64 memoryScrapedAt = 14;
+}

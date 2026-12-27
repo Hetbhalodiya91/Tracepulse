@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowRight, Boxes, Database, Eye, EyeOff, LoaderCircle, Scale, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuthStore } from '../stores/authStore';
+import { ThemeToggle } from '../components/ui';
 
 export function AuthPage() {
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -12,6 +13,7 @@ export function AuthPage() {
   const [options, setOptions] = useState<Awaited<ReturnType<typeof api.options>>>();
   useEffect(() => { api.options().then(setOptions).catch(() => setOptions(undefined)); }, []);
   const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -63,7 +65,7 @@ export function AuthPage() {
     try {
       const auth =
         mode === 'login'
-          ? await api.login(email, password)
+          ? await api.login(email, password, code.trim())
           : await api.register({ fullName, email, password, organizationName, registrationCode });
       setAuth(auth);
     } catch (err) {
@@ -75,20 +77,33 @@ export function AuthPage() {
 
   return (
     <div className="tp-auth">
+      <div className="tp-auth-theme">
+        <ThemeToggle compact />
+      </div>
+
       <aside className="tp-auth-intro">
         <div className="tp-brand">
-          <span className="tp-brand-mark"><Activity size={21} aria-hidden="true" /></span>
+          <span className="tp-brand-mark"><Activity size={19} aria-hidden="true" /></span>
           <span>TracePulse</span>
         </div>
         <div className="tp-auth-intro-copy">
-          <p>Database-aware Kubernetes autoscaling</p>
-          <p>Monitor your workloads and scale replicas with PostgreSQL capacity in view.</p>
+          <h2>Database-aware Kubernetes autoscaling</h2>
+          <p>Monitor websites, workloads, and PostgreSQL capacity in one calm, reliable workspace.</p>
         </div>
-        <div className="tp-auth-network" aria-hidden="true">
-          <span><Boxes size={29} /></span>
-          <span><Scale size={34} /></span>
-          <span><Database size={29} /></span>
-        </div>
+        <ul className="tp-auth-highlights" aria-label="Platform highlights">
+          <li className="tp-auth-highlight">
+            <Boxes size={18} aria-hidden="true" />
+            <span>Live Kubernetes workload &amp; replica discovery</span>
+          </li>
+          <li className="tp-auth-highlight">
+            <Scale size={18} aria-hidden="true" />
+            <span>Policy-driven scaling with database safety caps</span>
+          </li>
+          <li className="tp-auth-highlight">
+            <Database size={18} aria-hidden="true" />
+            <span>Proactive PostgreSQL health &amp; incident alerts</span>
+          </li>
+        </ul>
       </aside>
 
       <main id="main-content" className="tp-auth-main">
@@ -257,8 +272,23 @@ export function AuthPage() {
               </div>
             </div>
 
-            <button
-              type="submit"
+            {mode === 'login' && (
+              <div>
+                <label htmlFor="auth-mfa-code" className="block text-sm font-medium text-slate-200 mb-1">
+                  Authenticator or recovery code <span className="font-normal text-slate-400">(if enabled)</span>
+                </label>
+                <input
+                  id="auth-mfa-code"
+                  name="code"
+                  autoComplete="one-time-code"
+                  maxLength={32}
+                  value={code}
+                  onChange={e => setCode(e.target.value)}
+                  className="tp-input w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-slate-100"
+                />
+              </div>
+            )}
+            <button type="submit"
               disabled={submitting}
               className="tp-button tp-button-primary min-h-11 w-full justify-center"
             >
@@ -272,6 +302,7 @@ export function AuthPage() {
               {submitting ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <ArrowRight size={16} aria-hidden="true" />}
             </button>
           </form>
+          <a className="mt-3 inline-flex min-h-8 items-center text-sm underline underline-offset-4" href="/status">Service status</a>
 
           {mode === 'register' && <div className="mt-5 flex items-center gap-2 border-t border-slate-800 pt-4 text-xs text-slate-400">
             <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />

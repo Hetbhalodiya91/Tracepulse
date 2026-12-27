@@ -1,5 +1,7 @@
 import { preferences } from '../services/preferences';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useState, useRef, useLayoutEffect, startTransition } from 'react';
+import type { Frame } from '../services/metricFrames';
+import { graphInterval, recentStalls, recordPaint, paintSummary } from '../services/uiPerformance';
 import { csvCell } from '../services/csv';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -37,9 +39,9 @@ import {
 } from 'lucide-react';
 import {
   Area,
-  AreaChart,
   CartesianGrid,
   ComposedChart,
+  usePlotArea,
   Line,
   ReferenceArea,
   ReferenceLine,
@@ -49,6 +51,7 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../services/api';
+import { resourceDisplay, CPU_WINDOW_MS, type ResourceDisplay } from '../services/resourceDisplay';
 import { readMetricsStream } from '../services/metricsStream';
 import type { ClusterMode, MetricsSnapshot, Workload, WorkloadMetrics } from '../types/api';
 import { EmptyState, StatusBadge } from './ui';
@@ -128,6 +131,10 @@ const num0 = Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const num1 = Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const num2 = Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const timeFmt = Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const sampleTimeFmt = Intl.DateTimeFormat(undefined, {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3,
+});
+const resourceFmt = Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const colors = {
   traffic: '#38bdf8',
@@ -138,9 +145,15 @@ const colors = {
   memory: '#14b8a6',
 };
 
-function summarize(snapshot: MetricsSnapshot, allowedIds?: Set<string>): WorkloadMetrics {
+// Stream snapshots are immutable. Retain one filtered result per live snapshot.
+const summaries = new WeakMap<MetricsSnapshot, { namespace: string; value: WorkloadMetrics }>();
+function summarize(snapshot: Frame, namespace: string): WorkloadMetrics {
+  const prepared = snapshot.summaries?.get(namespace);
+  if (prepared) return prepared;
+  const cached = summaries.get(snapshot);
+  if (cached?.namespace === namespace) return cached.value;
   const samples = snapshot.workloads
-    .filter((row) => !allowedIds || allowedIds.has(row.workloadId))
+    .filter((row) => !namespace || row.namespace === namespace)
     .map((row) => row.sample);
   const present = (key: keyof WorkloadMetrics) =>
     samples.map((sample) => sample[key]).filter((value): value is number => typeof value === 'number');
@@ -149,7 +162,7 @@ function summarize(snapshot: MetricsSnapshot, allowedIds?: Set<string>): Workloa
   const memory = present('memoryBytes');
   const traffic = present('requestsPerSecond');
   const latency = present('p95LatencyMs');
-  return {
+  const value: WorkloadMetrics = {
     timestamp: snapshot.timestamp,
     cpuPercent: cpu.length ? sum(cpu) / cpu.length : null,
     memoryBytes: memory.length ? sum(memory) : null,
@@ -158,6 +171,8 @@ function summarize(snapshot: MetricsSnapshot, allowedIds?: Set<string>): Workloa
     desiredReplicas: sum(present('desiredReplicas')),
     readyReplicas: sum(present('readyReplicas')),
   };
+  summaries.set(snapshot, { namespace, value });
+  return value;
 }
 
 function formatAxisTick(value: number, unit?: string): string {
@@ -216,20 +231,24 @@ function loadCollapsed(): { kpis: boolean; efficiency: boolean } {
   }
 }
 
-function deduplicateTicks(epochs: number[], maxTicks = 5): number[] {
-  if (epochs.length <= 1) return epochs;
-  const seen = new Set<string>();
+const axisTicks = new WeakMap<ChartPoint[], number[]>();
+function deduplicateTicks(data: ChartPoint[]): number[] {
+  const cached = axisTicks.get(data);
+  if (cached) return cached;
+  const maxTicks = 5;
   const unique: number[] = [];
-  for (const e of epochs) {
-    const formatted = timeFmt.format(e);
-    if (!seen.has(formatted)) {
-      seen.add(formatted);
-      unique.push(e);
+  let lastSecond = -Infinity;
+  for (const { epoch } of data) {
+    const second = Math.floor(epoch / 1000);
+    if (second !== lastSecond) {
+      lastSecond = second;
+      unique.push(epoch);
     }
   }
-  if (unique.length <= maxTicks) return unique;
-  const step = Math.ceil(unique.length / maxTicks);
-  return unique.filter((_, i) => i % step === 0 || i === unique.length - 1);
+  const step = Math.max(1, Math.ceil(unique.length / maxTicks));
+  const result = unique.filter((_, i) => i % step === 0 || i === unique.length - 1);
+  axisTicks.set(data, result);
+  return result;
 }
 
 interface EventMarker {
@@ -238,18 +257,44 @@ interface EventMarker {
   color: string;
 }
 
-type DataKey = 'cpuPercent' | 'requestsPerSecond' | 'desiredReplicas' | 'readyReplicas' | 'memoryMiB' | 'latencyMs';
+type DataKey = 'cpuPercent' | 'cpuSmoothed' | 'requestsPerSecond' | 'desiredReplicas' | 'readyReplicas' | 'memoryMiB' | 'latencyMs';
 type Series = { key: DataKey; name: string; color: string };
 type ChartPoint = WorkloadMetrics & {
   memoryMiB: number | null;
   latencyMs: number | null;
   epoch: number;
-  baseline_cpuPercent?: number | null;
+  cpuSmoothed: number | null;
+  baseline_cpuSmoothed?: number | null;
   baseline_memoryMiB?: number | null;
   baseline_requestsPerSecond?: number | null;
   baseline_latencyMs?: number | null;
   baseline_readyReplicas?: number | null;
 };
+
+// Keep extrema and the edges of missing ranges. Exports always use the full history.
+function plotSamples(data: ChartPoint[], keys: (keyof ChartPoint)[]) {
+  if (data.length <= 600) return data;
+  const keep = new Set([0, data.length - 1]);
+  const width = Math.ceil(data.length / 120);
+  for (const key of keys) {
+    for (let start = 0; start < data.length; start += width) {
+      let low = -1, high = -1;
+      const end = Math.min(data.length, start + width);
+      for (let i = start; i < end; i++) {
+        const value = data[i][key];
+        if (i && (value == null) !== (data[i - 1][key] == null)) {
+          keep.add(i - 1);
+          keep.add(i);
+        }
+        if (typeof value !== 'number') continue;
+        if (low < 0 || value < Number(data[low][key])) low = i;
+        if (high < 0 || value > Number(data[high][key])) high = i;
+      }
+      if (low >= 0) { keep.add(low); keep.add(high); }
+    }
+  }
+  return data.filter((_, i) => keep.has(i));
+}
 
 function downloadCsv(title: string, data: ChartPoint[], series: Series[]) {
   const header = ['timestamp', ...series.map((s) => s.key)].join(',');
@@ -270,7 +315,7 @@ function UpdateAge({ lastReceivedAt, visible }: { lastReceivedAt: number | null;
     if (!visible) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [lastReceivedAt, visible]);
+  }, [visible]);
   if (lastReceivedAt == null) return <span>Awaiting stream</span>;
   const seconds = Math.max(0, Math.floor((now - lastReceivedAt) / 1000));
   return (
@@ -280,25 +325,137 @@ function UpdateAge({ lastReceivedAt, visible }: { lastReceivedAt: number | null;
   );
 }
 
-function Sparkline({ data, dataKey, color }: { data: ChartPoint[]; dataKey: DataKey; color: string }) {
-  const gradId = useId();
-  const hasValues = data.some((d) => d[dataKey] != null);
-  if (!hasValues) return <div className="h-6 w-full rounded opacity-30" style={{ background: 'var(--tp-surface-elevated)' }} aria-hidden="true" />;
-  return (
-    <div className="my-0.5 h-6 w-full overflow-hidden rounded px-0.5" aria-hidden="true">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 2, right: 2, bottom: 2, left: 2 }}>
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity={0.32} />
-              <stop offset="100%" stopColor={color} stopOpacity={0.02} />
-            </linearGradient>
-          </defs>
-          <Area type="monotone" dataKey={dataKey} stroke={color} strokeWidth={1.6} fill={`url(#${gradId})`} isAnimationActive={false} dot={false} />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
+const Sparkline = memo(function Sparkline({ data, dataKey, color }: { data: ChartPoint[]; dataKey: DataKey; color: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const previous = useRef<{ data: ChartPoint[]; low: number; high: number; color: string; key: DataKey } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const node = canvas.current;
+    const ctx = node?.getContext('2d');
+    if (!node || !ctx) return;
+    let low = Infinity, high = -Infinity;
+    for (const point of data) {
+      const v = point[dataKey];
+      if (v != null) { low = Math.min(low, v); high = Math.max(high, v); }
+    }
+    // Integer pixels per point let the retained portion scroll without resampling.
+    const stride = Math.max(1, Math.ceil(320 / Math.max(1, data.length - 1)));
+    const width = Math.max(2, stride * (data.length - 1) + 1);
+    let start = 0;
+    const old = previous.current;
+    if (node.width !== width) node.width = width;
+    else if (old && old.key === dataKey && old.color === color && old.low === low && old.high === high &&
+             old.data.length === data.length && data.length > 2) {
+      const shift = old.data.findIndex(point => point.epoch === data[0].epoch);
+      if (shift >= 0 && shift < data.length - 1 &&
+          old.data.slice(shift).every((point, i) => point.epoch === data[i].epoch && point[dataKey] === data[i][dataKey])) {
+        if (!shift) return;
+        ctx.globalCompositeOperation = 'copy';
+        ctx.drawImage(node, -shift * stride, 0);
+        ctx.globalCompositeOperation = 'source-over';
+        start = data.length - shift - 1;
+      }
+    }
+    previous.current = { data, low, high, color, key: dataKey };
+    ctx.clearRect(start * stride, 0, width, 48);
+    ctx.strokeStyle = getComputedStyle(node).color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    let connected = false;
+    for (let i = Math.max(0, start - 1); i < data.length; i++) {
+      const value = data[i][dataKey];
+      if (value == null) { connected = false; continue; }
+      const y = high === low ? 24 : 44 - (value - low) * 40 / (high - low);
+      if (connected) ctx.lineTo(i * stride, y);
+      else ctx.moveTo(i * stride, y);
+      connected = true;
+    }
+    ctx.stroke();
+  }, [data, dataKey, color]);
+  return <canvas ref={canvas} style={{ color }} height={48} className="my-0.5 h-6 w-full rounded" aria-hidden="true" />;
+});
+
+type Pixel = { x: number | null; y: number | null };
+
+// Keep Recharts axes, accessibility, zoom and tooltips. Only replace the series path.
+function CanvasSeries({ points = [], color, step, fill }: {
+  points?: readonly Pixel[]; color: string; step: boolean; fill?: boolean;
+}) {
+  const area = usePlotArea();
+  const ref = useRef<HTMLCanvasElement>(null);
+  const last = useRef<{ pixels: Pixel[]; style: string } | null>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const ctx = node?.getContext('2d');
+    if (!area || !node || !ctx) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.ceil(area.width * ratio), height = Math.ceil(area.height * ratio);
+    if (!width || !height) return;
+    const ink = getComputedStyle(node).color;
+    const style = [ink, width, height, ratio, step, fill].join('/');
+    const pixels = points.map(p => ({
+      x: p.x == null ? null : Math.round((p.x - area.x) * ratio),
+      y: p.y == null ? null : Math.round((p.y - area.y) * ratio),
+    }));
+    let start = 0;
+    if (last.current?.style === style) {
+      const old = last.current.pixels;
+      while (start < pixels.length && start < old.length &&
+             old[start].x === pixels[start].x && old[start].y === pixels[start].y) start++;
+      if (start === old.length && start === pixels.length) return;
+      start = Math.max(0, start - 2);
+    }
+    if (node.width !== width) node.width = width;
+    if (node.height !== height) node.height = height;
+    last.current = { pixels, style };
+    const left = Math.max(0, pixels[start]?.x ?? 0);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, 0, width - left, height);
+    ctx.clip();
+    ctx.clearRect(left, 0, width - left, height);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2 * ratio;
+    ctx.lineJoin = 'round';
+    if (fill) {
+      const gradient = ctx.createLinearGradient(0, 0, 0, height);
+      gradient.addColorStop(0, ink);
+      gradient.addColorStop(1, 'transparent');
+      ctx.fillStyle = gradient;
+    }
+    let first: number | undefined, end = 0, previousY = 0;
+    for (let i = Math.max(0, start - 1); i <= pixels.length; i++) {
+      const p = pixels[i];
+      if (p?.x == null || p.y == null) {
+        if (first != null) {
+          ctx.stroke();
+          if (fill) {
+            ctx.lineTo(end, height);
+            ctx.lineTo(first, height);
+            ctx.globalAlpha = 0.26;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+        }
+        first = undefined;
+        continue;
+      }
+      if (first == null) {
+        first = p.x;
+        ctx.beginPath();
+        ctx.moveTo(first, p.y);
+      } else {
+        if (step) ctx.lineTo(p.x, previousY);
+        ctx.lineTo(p.x, p.y);
+      }
+      previousY = p.y;
+      end = p.x;
+    }
+    ctx.restore();
+  }, [area, points, color, fill, step]);
+  if (!area) return null;
+  return <foreignObject {...area} pointerEvents="none" aria-hidden="true">
+    <canvas ref={ref} style={{ width: '100%', height: '100%', color, display: 'block' }} />
+  </foreignObject>;
 }
 
 function MetricPlot({
@@ -352,9 +509,16 @@ function MetricPlot({
   }, [threshold]);
 
   const visibleSeries = series.filter((s) => !hiddenKeys.has(s.key));
+  const plotKeys = visibleSeries.map(s => s.key).join(',');
+  const plotted = useMemo(() => {
+    if (discrete) return data;
+    const keys = plotKeys.split(',');
+    if (compare !== 'off') keys.push('baseline_' + keys[0]);
+    return plotSamples(data, keys as (keyof ChartPoint)[]);
+  }, [data, discrete, plotKeys, compare]);
   const hasData = data.some((point) => visibleSeries.some(({ key }) => point[key] != null));
   const area = visibleSeries.length === 1 ? visibleSeries[0] : undefined;
-  const ticks = useMemo(() => deduplicateTicks(data.map((d) => d.epoch)), [data]);
+  const ticks = deduplicateTicks(data);
 
   function toggleSeries(key: string) {
     setHiddenKeys((prev) => {
@@ -407,6 +571,7 @@ function MetricPlot({
               <input
                 type="number"
                 step="any"
+                aria-label={`Warning threshold for ${title}`}
                 value={draftThreshold}
                 onChange={(e) => setDraftThreshold(e.target.value)}
                 placeholder="e.g. 80"
@@ -482,7 +647,7 @@ function MetricPlot({
         >
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
-              data={data}
+              data={plotted}
               syncId={SYNC_ID}
               accessibilityLayer
               margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
@@ -534,7 +699,7 @@ function MetricPlot({
               />
               <Tooltip
                 cursor={{ stroke: 'var(--tp-accent)', strokeWidth: 1, strokeDasharray: '4 4' }}
-                labelFormatter={(stamp) => timeFmt.format(Number(stamp))}
+                labelFormatter={(stamp) => sampleTimeFmt.format(Number(stamp))}
                 formatter={(value) => (typeof value === 'number' ? `${num2.format(value)}${unit ?? ''}` : '—')}
                 labelStyle={{ color: 'var(--tp-text)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}
                 contentStyle={{
@@ -579,6 +744,7 @@ function MetricPlot({
               {area ? (
                 <Area
                   type="monotone"
+                  shape={plotted.length > 2 ? ({ points }) => <CanvasSeries points={points} color={area.color} step={discrete} fill /> : undefined}
                   dataKey={area.key}
                   name={area.name}
                   stroke={area.color}
@@ -591,6 +757,7 @@ function MetricPlot({
                 visibleSeries.map(({ key, name, color }) => (
                   <Line
                     key={key}
+                    shape={plotted.length > 2 ? ({ points }) => <CanvasSeries points={points} color={color} step={discrete} /> : undefined}
                     type={discrete ? 'stepAfter' : 'monotone'}
                     dataKey={key}
                     name={name}
@@ -631,6 +798,28 @@ function MetricPlot({
   );
 }
 
+// Keep handlers current without rebuilding the chart when unrelated panels change.
+function StablePlot(props: React.ComponentProps<typeof MetricPlot>) {
+  const actions = useRef(props);
+  useLayoutEffect(() => { actions.current = props; });
+  const { data, series, title, unit, events, discrete, compare, threshold, thresholdLabel,
+    expanded, isHero, compact, className } = props;
+  const canZoom = !!props.onBrushZoom;
+  const canInvestigate = !!props.onInvestigate;
+  const canPin = !!props.onPinHero;
+  const seriesKey = JSON.stringify(series);
+  return useMemo(() => (
+    <MetricPlot {...{ data, series, title, unit, events, discrete, compare, threshold, thresholdLabel,
+      expanded, isHero, compact, className }}
+      onSaveThreshold={value => actions.current.onSaveThreshold?.(value)}
+      onToggleExpand={() => actions.current.onToggleExpand?.()}
+      onBrushZoom={canZoom ? (start, end) => actions.current.onBrushZoom?.(start, end) : undefined}
+      onInvestigate={canInvestigate ? () => actions.current.onInvestigate?.() : undefined}
+      onPinHero={canPin ? () => actions.current.onPinHero?.() : undefined} />
+  ), [data, seriesKey, title, unit, events, discrete, compare, threshold, thresholdLabel,
+    expanded, isHero, compact, className, canZoom, canInvestigate, canPin]);
+}
+
 export default function MetricsView({
   clusterId,
   clusterMode,
@@ -650,6 +839,7 @@ export default function MetricsView({
   onViewWorkloads?: () => void;
   onNavigate?: (tab: NavTarget) => void;
 }) {
+  const [resources, setResources] = useState<ResourceDisplay>({ current: [], ranked: [] });
   const [snapshots, setSnapshots] = useState<MetricsSnapshot[]>([]);
   const [connection, setConnection] = useState<'Connecting' | 'Live metrics' | 'Reconnecting' | 'Waiting for fresh data' | 'Paused'>('Connecting');
   const [deliveryDelayMs, setDeliveryDelayMs] = useState<number | null>(null);
@@ -697,9 +887,13 @@ export default function MetricsView({
   // Keyboard shortcuts: Space (pause/resume), R (refresh), 1-4 (time range).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (e.key === ' ') {
+        const interactive = tag === 'BUTTON' || tag === 'A' || target?.getAttribute('role') === 'button' || target?.getAttribute('role') === 'tab';
+        if (interactive) return;
         e.preventDefault();
         setStreamPaused((p) => !p);
       } else if (e.key.toLowerCase() === 'r') {
@@ -715,21 +909,17 @@ export default function MetricsView({
   }, []);
 
   function toggleCollapse(key: 'kpis' | 'efficiency') {
-    setCollapsed((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      try { preferences.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+    const next = { ...collapsed, [key]: !collapsed[key] };
+    setCollapsed(next);
+    try { preferences.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   }
 
   function saveThreshold(key: string, val: number | null) {
-    setThresholds((prev) => {
-      const next = { ...prev };
-      if (val == null) delete next[key];
-      else next[key] = val;
-      try { preferences.setItem(THRESHOLD_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+    const next = { ...thresholds };
+    if (val == null) delete next[key];
+    else next[key] = val;
+    setThresholds(next);
+    try { preferences.setItem(THRESHOLD_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   }
 
   const workloadId = workload?.id;
@@ -750,6 +940,7 @@ export default function MetricsView({
     queryKey: ['workloads', clusterId, ''],
     queryFn: () => api.listWorkloads(clusterId),
     enabled: Boolean(clusterId) && !workload,
+    refetchInterval: 30000,
   });
 
   useEffect(() => {
@@ -759,6 +950,7 @@ export default function MetricsView({
   }, []);
 
   useEffect(() => {
+    setResources({ current: [], ranked: [] });
     setSnapshots([]);
     setDeliveryDelayMs(null);
     setLastReceivedAt(null);
@@ -777,10 +969,31 @@ export default function MetricsView({
     let retry: ReturnType<typeof setTimeout>;
     let watchdog: ReturnType<typeof setTimeout>;
     const silenceMs = clusterMode === 'AGENT' ? 35000 : 8000;
-    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let queuedResources: ResourceDisplay | undefined;
+    const display = resourceDisplay(value => {
+      if (pending.length) queuedResources = value;
+      else setResources(value);
+    });
+    let flushTimer: number | undefined;
+    let lastFlush = -Infinity;
     let pending: MetricsSnapshot[] = [];
     let pendingDelay: number | null = null;
     let receivedAt = 0;
+
+    function flushPending() {
+      flushTimer = undefined;
+      lastFlush = performance.now();
+      const batch = pending;
+      pending = [];
+      const resources = queuedResources;
+      queuedResources = undefined;
+      startTransition(() => {
+        if (resources) setResources(resources);
+        setSnapshots(previous => [...previous, ...batch].slice(workloadId ? -3600 : -528));
+        setDeliveryDelayMs(pendingDelay);
+        setLastReceivedAt(receivedAt);
+      });
+    }
 
     async function connect() {
       attempt = new AbortController();
@@ -797,21 +1010,17 @@ export default function MetricsView({
           const rows = workloadId ? snapshot.workloads.filter((row) => row.workloadId === workloadId) : snapshot.workloads;
           const sampleTimes = rows.map((row) => Date.parse(row.sample.timestamp)).filter(Number.isFinite);
           const latestSample = sampleTimes.length ? sampleTimes.reduce((latest, value) => Math.max(latest, value), -Infinity) : null;
-          const stale = (workloadId != null && rows.length === 0) || (latestSample != null && receivedAt - latestSample > silenceMs);
+          const stale = latestSample == null || receivedAt - latestSample > silenceMs;
           setConnection(stale ? 'Waiting for fresh data' : 'Live metrics');
           const delay = receivedAt - sentAt;
           pendingDelay = Number.isFinite(delay) && delay >= 0 ? delay : null;
           pending.push(workloadId ? { ...snapshot, workloads: rows } : snapshot);
-          if (pending.length > 120) pending.shift();
+          if (!workloadId) display.push(rows);
+          if (pending.length > 528) pending.shift();
           if (flushTimer === undefined) {
-            flushTimer = setTimeout(() => {
-              const batch = pending;
-              pending = [];
-              flushTimer = undefined;
-              setSnapshots((previous) => [...previous, ...batch].slice(workloadId ? -3600 : -120));
-              setDeliveryDelayMs(pendingDelay);
-              setLastReceivedAt(receivedAt);
-            }, 50);
+            const wait = graphInterval() - (performance.now() - lastFlush);
+            if (wait <= 0) flushPending();
+            else flushTimer = window.setTimeout(flushPending, wait);
           }
         });
       } catch {
@@ -828,52 +1037,91 @@ export default function MetricsView({
     return () => {
       clearTimeout(retry);
       clearTimeout(watchdog);
-      if (flushTimer !== undefined) clearTimeout(flushTimer);
+      display.dispose();
+      if (flushTimer !== undefined) window.clearTimeout(flushTimer);
       controller.abort();
       attempt?.abort();
     };
   }, [clusterId, clusterMode, visible, streamPaused, workloadId, reconnectTick]);
 
-  const allowedIds = useMemo(() => {
-    if (!namespaceFilter || !workloadsQuery.data) return undefined;
-    return new Set(workloadsQuery.data.filter((w) => w.namespace === namespaceFilter).map((w) => w.id));
-  }, [namespaceFilter, workloadsQuery.data]);
+  const scopedRows = useMemo(() => snapshots.at(-1)?.workloads.filter(row =>
+    workloadId ? row.workloadId === workloadId : !namespaceFilter || row.namespace === namespaceFilter
+  ) ?? [], [snapshots, workloadId, namespaceFilter]);
+  const cpuCount = scopedRows.filter(row => row.sample.cpuPercent != null).length;
+  const memoryCount = scopedRows.filter(row => row.sample.memoryBytes != null).length;
 
   const rangeMs = { '1m': 60, '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400 }[timeRange] * 1000;
   useEffect(() => setZoomDomain(null), [timeRange, namespaceFilter]);
 
+  const pointCache = useMemo(() => new WeakMap<WorkloadMetrics, ChartPoint>(), [clusterId, workloadId, namespaceFilter, compare]);
+  const epochs = useMemo(() => new WeakMap<WorkloadMetrics, number>(), [clusterId]);
   const allPoints: ChartPoint[] = useMemo(() => {
     const samples = workload
       ? [...(history.data ?? []), ...snapshots.flatMap((snapshot) =>
           snapshot.workloads.filter((row) => row.workloadId === workload.id).map((row) => row.sample))]
-      : snapshots.map((snapshot) => summarize(snapshot, allowedIds));
+      : snapshots.map((snapshot) => summarize(snapshot, namespaceFilter));
     const offset = { off: 0, '30s': 30000, '1h': 3600000, '24h': 86400000 }[compare];
-    const sorted = [...new Map(samples.map(point => [Date.parse(point.timestamp), point])).entries()]
-      .filter(([epoch]) => Number.isFinite(epoch))
-      .sort(([a], [b]) => a - b);
+    let sorted: [number, WorkloadMetrics][] = [];
+    let ordered = true;
+    for (const sample of samples) {
+      let epoch = epochs.get(sample);
+      if (epoch == null) {
+        epoch = Date.parse(sample.timestamp);
+        epochs.set(sample, epoch);
+      }
+      if (!Number.isFinite(epoch)) continue;
+      if (epoch <= (sorted.at(-1)?.[0] ?? -Infinity)) ordered = false;
+      sorted.push([epoch, sample]);
+    }
+    if (!ordered) sorted = [...new Map(sorted)].sort(([a], [b]) => a - b);
     const start = (sorted.at(-1)?.[0] ?? 0) - rangeMs;
+    const averages: (number | null)[] = [];
+    let cpuSum = 0;
+    let cpuCount = 0;
+    let cpuLeft = 0;
     let prior = 0;
-    return sorted.filter(([epoch]) => epoch >= start)
-      .map(([epoch, point]) => {
+    const smoothed = sorted.map(([epoch, point], index) => {
+        while (cpuLeft < index && sorted[cpuLeft][0] <= epoch - CPU_WINDOW_MS) {
+          const oldCpu = sorted[cpuLeft][1].cpuPercent;
+          if (oldCpu != null) { cpuSum -= oldCpu; cpuCount--; }
+          cpuLeft++;
+        }
+        if (point.cpuPercent == null) {
+          cpuSum = cpuCount = 0;
+          cpuLeft = index + 1;
+        } else {
+          cpuSum += point.cpuPercent;
+          cpuCount++;
+        }
+        averages.push(cpuCount ? cpuSum / cpuCount : null);
         const target = epoch - offset;
         while (prior + 1 < sorted.length && sorted[prior + 1][0] <= target) prior++;
         const age = target - sorted[prior][0];
         const baseline = offset && age >= 0 && age <= 5000 ? sorted[prior][1] : undefined;
+        const cached = pointCache.get(point);
+        if (!offset && cached && (cached.cpuSmoothed === averages[index] ||
+          (cached.cpuSmoothed != null && averages[index] != null && Math.abs(cached.cpuSmoothed - averages[index]!) < 1e-8))) {
+          return cached;
+        }
         const mem = point.memoryBytes == null ? null : point.memoryBytes / (1024 * 1024);
         const lat = point.p95LatencyMs == null ? null : point.p95LatencyMs;
-        return {
+        const result: ChartPoint = {
           ...point,
+          cpuSmoothed: averages[index],
           memoryMiB: mem,
           latencyMs: lat,
           epoch,
-          baseline_cpuPercent: baseline?.cpuPercent ?? null,
+          baseline_cpuSmoothed: baseline ? averages[prior] : null,
           baseline_memoryMiB: baseline?.memoryBytes == null ? null : baseline.memoryBytes / (1024 * 1024),
           baseline_requestsPerSecond: baseline?.requestsPerSecond ?? null,
           baseline_latencyMs: baseline?.p95LatencyMs ?? null,
           baseline_readyReplicas: baseline?.readyReplicas ?? null,
         };
+        if (!offset) pointCache.set(point, result);
+        return result;
       });
-  }, [workload, history.data, snapshots, allowedIds, compare, rangeMs]);
+    return smoothed.filter(point => point.epoch >= start);
+  }, [workload, history.data, snapshots, namespaceFilter, compare, rangeMs, pointCache, epochs]);
 
   const points = useMemo(() => {
     if (!zoomDomain) return allPoints;
@@ -896,39 +1144,65 @@ export default function MetricsView({
     return list.slice(-4);
   }, [points]);
 
-  const latest = allPoints.at(-1);
+  const latest = !workload && !scopedRows.length ? undefined : allPoints.at(-1);
   const previous = allPoints.length > 1 ? allPoints[Math.max(0, allPoints.length - 6)] : undefined;
+  const cardPoint = latest;
+  const cpuDisplay = cardPoint?.cpuSmoothed ?? null;
   const collectionDurationMs = snapshots.at(-1)?.collectionDurationMs;
+  useLayoutEffect(() => {
+    let source = 0;
+    for (const { sample } of scopedRows ?? []) {
+      for (const stamp of [sample.cpuScrapedAt, sample.memoryScrapedAt]) {
+        if (stamp) source = Math.max(source, Date.parse(stamp) || 0);
+      }
+    }
+    if (!source || document.hidden) return;
+    const id = requestAnimationFrame(() => recordPaint(source));
+    return () => cancelAnimationFrame(id);
+  }, [scopedRows]);
 
   const activeIncidents = useMemo(
     () => (incidentsQuery.data ?? []).filter((i) => i.clusterId === clusterId && !i.resolvedAt),
     [incidentsQuery.data, clusterId],
   );
 
-  const hasAnomaly = activeIncidents.length > 0 || (latest?.cpuPercent != null && latest.cpuPercent >= (thresholds.cpu ?? 80));
+  // Inspect every raw reading, including samples between chart refreshes.
+  const spike = useMemo(() => {
+    const cutoff = (allPoints.at(-1)?.epoch ?? 0) - 5000;
+    let peak: { name: string; cpu: number } | undefined;
+    for (let i = snapshots.length - 1; i >= 0; i--) {
+      const snapshot = snapshots[i];
+      if (Date.parse(snapshot.timestamp) <= cutoff) break;
+      for (const row of snapshot.workloads) {
+        if (namespaceFilter && row.namespace !== namespaceFilter) continue;
+        const cpu = row.sample.cpuPercent;
+        if (cpu != null && cpu >= (thresholds.cpu ?? 80) && (!peak || cpu > peak.cpu)) {
+          peak = { name: row.name, cpu };
+        }
+      }
+    }
+    return peak;
+  }, [snapshots, allPoints, namespaceFilter, thresholds.cpu]);
+  const hasAnomaly = activeIncidents.length > 0 || !!spike;
+
+  const consumerOrder = useMemo(() => {
+    const key = consumerMetric === 'cpu' ? 'cpuPercent' : 'memoryBytes';
+    return resources.ranked
+      .filter(row => (!namespaceFilter || row.namespace === namespaceFilter) && row.sample[key] != null)
+      .sort((a, b) => b.sample[key]! - a.sample[key]! || a.workloadId.localeCompare(b.workloadId))
+      .map(row => row.workloadId);
+  }, [resources.ranked, namespaceFilter, consumerMetric]);
 
   const topConsumers = useMemo(() => {
-    const latestSnapshot = snapshots.at(-1);
-    const catalog = new Map((workloadsQuery.data ?? []).map((w) => [w.id, w]));
-    if (!latestSnapshot) return [];
-    return latestSnapshot.workloads
-      .filter((row) => !allowedIds || allowedIds.has(row.workloadId))
-      .filter(({ sample }) => consumerMetric === "cpu" ? sample.cpuPercent != null : sample.memoryBytes != null)
-      .map((row) => {
-        const meta = catalog.get(row.workloadId);
-        return {
-          id: row.workloadId,
-          name: meta?.name ?? row.workloadId.split('/').at(-1) ?? row.workloadId,
-          namespace: meta?.namespace ?? '',
-          cpu: row.sample.cpuPercent ?? 0,
-          memMiB: row.sample.memoryBytes != null ? row.sample.memoryBytes / (1024 * 1024) : 0,
-          ready: row.sample.readyReplicas,
-          desired: row.sample.desiredReplicas,
-        };
-      })
-      .sort((a, b) => (consumerMetric === 'cpu' ? b.cpu - a.cpu : b.memMiB - a.memMiB))
-      .slice(0, 5);
-  }, [snapshots, workloadsQuery.data, consumerMetric, allowedIds]);
+    const current = new Map(resources.current.map(row => [row.workloadId, row]));
+    return consumerOrder.flatMap(id => {
+      const row = current.get(id);
+      if (!row || (consumerMetric === 'cpu' ? row.sample.cpuPercent : row.sample.memoryBytes) == null) return [];
+      return [{ id, name: row.name, namespace: row.namespace, cpu: row.sample.cpuPercent ?? 0,
+        memMiB: (row.sample.memoryBytes ?? 0) / 1048576, ready: row.sample.readyReplicas,
+        desired: row.sample.desiredReplicas }];
+    }).slice(0, 5);
+  }, [resources.current, consumerOrder, consumerMetric]);
 
   const maxConsumerValue = useMemo(() => {
     if (!topConsumers.length) return 1;
@@ -962,21 +1236,21 @@ export default function MetricsView({
     },
     {
       label: 'Avg CPU',
-      reading: latest?.cpuPercent != null ? `${num1.format(latest.cpuPercent)}%` : null,
+      reading: cpuDisplay != null ? `${resourceFmt.format(cpuDisplay)}%` : null,
       icon: Cpu,
       color: colors.cpu,
-      detail: 'Active replicas',
-      delta: computeDelta(latest?.cpuPercent, previous?.cpuPercent, '%'),
-      sparkKey: 'cpuPercent',
-      progress: latest?.cpuPercent != null ? Math.min(100, latest.cpuPercent) : 0,
+      detail: cardPoint?.cpuPercent == null ? 'No CPU sample' : `5s avg · Latest ${resourceFmt.format(cardPoint.cpuPercent)}%`,
+      delta: computeDelta(cpuDisplay, previous?.cpuSmoothed, '%'),
+      sparkKey: 'cpuSmoothed',
+      progress: cpuDisplay != null ? Math.min(100, cpuDisplay) : 0,
       target: 'optimization',
     },
     {
       label: 'Memory',
-      reading: latest?.memoryMiB != null ? `${num1.format(latest.memoryMiB)} MiB` : null,
+      reading: latest?.memoryMiB != null ? `${resourceFmt.format(latest.memoryMiB)} MiB` : null,
       icon: MemoryStick,
       color: colors.memory,
-      detail: latest?.memoryMiB != null ? `${num1.format(latest.memoryMiB)}M / 4.0G ref` : 'Working set',
+      detail: latest?.memoryMiB != null ? 'Working set' : 'No memory sample',
       delta: computeDelta(latest?.memoryMiB, previous?.memoryMiB, 'M'),
       sparkKey: 'memoryMiB',
       progress: latest?.memoryMiB != null ? Math.min(100, (latest.memoryMiB / SOFT_MEMORY_CAP_MIB) * 100) : 0,
@@ -1006,7 +1280,8 @@ export default function MetricsView({
     },
   ];
 
-  const isLive = connection === 'Live metrics';
+  const isLive = connection === 'Live metrics' && scopedRows.length > 0;
+  const hasResources = cpuCount > 0 || memoryCount > 0;
   const incidentsKnown = incidentsQuery.isSuccess && Boolean(clusterId);
 
   return (
@@ -1077,16 +1352,51 @@ export default function MetricsView({
           style={{ borderColor: 'var(--tp-border)', background: 'var(--tp-surface)' }}
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span role="status" className="inline-flex items-center gap-1.5 font-medium" data-live={isLive} style={{ color: isLive ? 'var(--tp-signal-text)' : 'var(--tp-warning-text)' }}>
+            <span role="status" className="inline-flex items-center gap-1.5 font-medium" data-live={isLive && hasResources} style={{ color: isLive && hasResources ? 'var(--tp-signal-text)' : 'var(--tp-warning-text)' }}>
               <span className="tp-dot" aria-hidden="true" />
-              {connection}
+              {connection === 'Live metrics' && !scopedRows.length ? 'No matching workloads'
+                : isLive && !cpuCount && !memoryCount ? 'Resource metrics unavailable' : connection}
             </span>
             {isLive && deliveryDelayMs != null && <span className="tabular-nums">Delay ~{num0.format(deliveryDelayMs)} ms</span>}
-            {isLive && collectionDurationMs != null && <span className="tabular-nums">Collection {num0.format(collectionDurationMs)} ms</span>}
+            {isLive && collectionDurationMs != null && (
+              <span className="tabular-nums">Collection {collectionDurationMs < 1
+                ? `${Math.round(collectionDurationMs * 1000)} µs`
+                : `${collectionDurationMs.toFixed(2)} ms`}</span>
+            )}
             <UpdateAge lastReceivedAt={lastReceivedAt} visible={visible && !streamPaused} />
+            {isLive && !workload && <span>Reporting workloads · CPU {cpuCount}/{scopedRows.length} · Memory {memoryCount}/{scopedRows.length}</span>}
+            {!streamPaused && (!isLive || !cpuCount || !memoryCount) && (
+              <button type="button" className="underline" onClick={() => {
+                setReconnectTick(t => t + 1);
+                if (!workload) void workloadsQuery.refetch();
+              }}>Reconnect metrics</button>
+            )}
           </div>
           <span className="hidden text-[11px] opacity-70 sm:inline">Space: pause · R: refresh · 1–4: window</span>
         </div>
+      )}
+
+      {clusterId && !workload && (
+        <details className="tp-panel p-3 text-xs">
+          <summary className="cursor-pointer font-medium">Metric sources</summary>
+          <p className="mt-2 tabular-nums">Latest resource scrape to pre-paint p95 {paintSummary()} · Graph refresh target {graphInterval()} ms · Browser tasks over 50 ms in the last 10s {recentStalls() ?? 'unavailable'}</p>
+          <p className="my-2">Replica counts come from Kubernetes. CPU and memory show the latest reported scrape times in your local time zone. A dash means the source has no timestamp.</p>
+          {scopedRows.length ? <div className="overflow-x-auto">
+            <table className="w-full text-left tabular-nums">
+              <thead><tr><th>Workload</th><th>CPU</th><th>Memory</th><th>Requests</th></tr></thead>
+              <tbody>{scopedRows.map(row => <tr key={row.workloadId}>
+                <td className="py-1 pr-3">{row.namespace}/{row.name}</td>
+                {(['cpuScrapedAt','memoryScrapedAt','requestScrapedAt'] as const).map(key => {
+                  const value = row.sample[key];
+                  const stamp = value ? Date.parse(value) : NaN;
+                  return <td className="whitespace-nowrap pr-3" key={key}>{Number.isFinite(stamp)
+                    ? <time dateTime={value ?? undefined} title={new Date(stamp).toLocaleString()}>{sampleTimeFmt.format(stamp)}</time>
+                    : '—'}</td>;
+                })}
+              </tr>)}</tbody>
+            </table>
+          </div> : <p>No samples for this selection. Check the cluster and namespace, then reconnect metrics.</p>}
+        </details>
       )}
 
       {/* AI Health Briefing & Anomaly Strip */}
@@ -1103,7 +1413,8 @@ export default function MetricsView({
             {hasAnomaly ? <AlertTriangle size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
             <span>
               {hasAnomaly
-                ? `Attention: ${activeIncidents.length > 0 ? `${activeIncidents.length} active database incident(s)` : 'CPU crossed warning threshold'}.`
+                ? [activeIncidents.length ? `${activeIncidents.length} active database incident(s)` : '',
+                    spike ? `${spike.name} peaked at ${resourceFmt.format(spike.cpu)}% CPU in the last 5s` : ''].filter(Boolean).join(' · ')
                 : `Last sample: ${latest ? totalPods : '—'} ready replicas · CPU ${latest?.cpuPercent == null ? "unavailable" : "below warning threshold"}`}
             </span>
           </div>
@@ -1136,53 +1447,76 @@ export default function MetricsView({
           <section aria-labelledby="metrics-readings-title" className="space-y-2">
             <button
               type="button"
+              aria-expanded={!collapsed.kpis}
               onClick={() => toggleCollapse('kpis')}
               className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400 hover:text-white"
             >
               {collapsed.kpis ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
               <span id="metrics-readings-title">Latest readings</span>
             </button>
+            {workloadsQuery.isError && !workload && <p role="alert">Workload discovery failed. {workloadsQuery.error.message}</p>}
+            {!collapsed.kpis && clusterMode === 'KUBERNETES' && latest && scopedRows.length > 0 &&
+              latest.cpuPercent == null && latest.memoryMiB == null && (
+                <p role="status" className="text-sm" style={{ color: 'var(--tp-warning-text)' }}>
+                  Replica counts are available. Waiting for CPU and memory samples from Prometheus.
+                </p>
+              )}
             {!collapsed.kpis && (
               <div className="tp-stats">
-                {cards.map(({ label, reading, icon: Icon, color, detail, delta, sparkKey, progress, target, helper }) => (
-                  <button
-                    type="button"
-                    key={label}
-                    onClick={() => target && onNavigate?.(target)}
-                    className="tp-panel tp-metric-card group flex flex-col justify-between gap-2 text-left transition-all hover:-translate-y-0.5 hover:border-[var(--tp-accent-border)]"
-                  >
-                    <div className="flex w-full min-w-0 items-center justify-between gap-1.5">
-                      <span className="tp-metric-label min-w-0 flex-1 whitespace-nowrap">
-                        <span className="tp-stat-icon h-7 w-7 shrink-0 rounded-md" style={{ color }}>
-                          <Icon size={14} aria-hidden="true" />
+                {cards.map(({ label, reading, icon: Icon, color, detail, delta, sparkKey, progress, target, helper }) => {
+                  const navigable = Boolean(target && onNavigate);
+                  const cardBody = (
+                    <>
+                      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5">
+                        <span className="tp-metric-label whitespace-nowrap">
+                          <span className="tp-stat-icon h-7 w-7 shrink-0 rounded-md" style={{ color }}>
+                            <Icon size={14} aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold">{label}</span>
                         </span>
-                        <span className="font-semibold">{label}</span>
-                      </span>
-                      {delta.label !== '—' && (
-                        <span className="tp-badge shrink-0 px-1.5 py-0.5 text-[10px]" data-tone={delta.tone === 'warning' ? 'warning' : delta.tone === 'success' ? 'success' : 'neutral'}>
-                          {delta.label}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="tp-metric-value whitespace-nowrap">{reading ?? '—'}</p>
-
-                    <Sparkline data={points} dataKey={sparkKey} color={color} />
-
-                    {progress != null ? (
-                      <div className="w-full space-y-1">
-                        <div className="h-[3px] w-full overflow-hidden rounded-full" style={{ background: 'var(--tp-surface-elevated)' }}>
-                          <div className="h-full rounded-full transition-all duration-300" style={{ width: `${Math.max(0, Math.min(100, progress))}%`, backgroundColor: color }} />
-                        </div>
-                        <p className="truncate text-[11px] text-slate-400">{detail}</p>
+                        {delta.label !== '—' && (
+                          <span className="tp-badge shrink-0 px-1.5 py-0.5 text-[10px]" data-tone={delta.tone === 'warning' ? 'warning' : delta.tone === 'success' ? 'success' : 'neutral'}>
+                            {delta.label}
+                          </span>
+                        )}
                       </div>
-                    ) : (
-                      <p className="truncate text-[11px] text-slate-400">
-                        {helper ? <span style={{ color: 'var(--tp-accent-text)' }}>{helper.text}</span> : detail}
-                      </p>
-                    )}
-                  </button>
-                ))}
+
+                      <p className="tp-metric-value whitespace-nowrap">{reading ?? '—'}</p>
+
+                      <Sparkline data={points} dataKey={sparkKey} color={color} />
+
+                      {progress != null ? (
+                        <div className="w-full space-y-1">
+                          <div className="h-[3px] w-full overflow-hidden rounded-full" style={{ background: 'var(--tp-surface-elevated)' }}>
+                            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${Math.max(0, Math.min(100, progress))}%`, backgroundColor: color }} />
+                          </div>
+                          <p className="truncate text-[11px] text-slate-400">{detail}</p>
+                        </div>
+                      ) : (
+                        <p className="truncate text-[11px] text-slate-400">
+                          {helper && navigable ? <span style={{ color: 'var(--tp-accent-text)' }}>{helper.text}</span> : detail}
+                        </p>
+                      )}
+                    </>
+                  );
+                  return navigable ? (
+                    <button
+                      type="button"
+                      key={label}
+                      onClick={() => target && onNavigate?.(target)}
+                      className="tp-panel tp-metric-card group flex flex-col justify-between gap-2 text-left transition-all hover:-translate-y-0.5 hover:border-[var(--tp-accent-border)]"
+                    >
+                      {cardBody}
+                    </button>
+                  ) : (
+                    <div
+                      key={label}
+                      className="tp-panel tp-metric-card flex flex-col justify-between gap-2 text-left"
+                    >
+                      {cardBody}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -1193,6 +1527,7 @@ export default function MetricsView({
               <div className="tp-panel flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs">
                 <button
                   type="button"
+                  aria-expanded={!collapsed.efficiency}
                   onClick={() => toggleCollapse('efficiency')}
                   className="inline-flex items-center gap-1.5 font-semibold text-white"
                 >
@@ -1201,9 +1536,9 @@ export default function MetricsView({
                 </button>
                 {!collapsed.efficiency && (
                   <div className="flex flex-wrap items-center gap-x-6 gap-y-1 tabular-nums text-slate-400">
-                    <span>CPU used: <strong className="text-white">{latest.cpuPercent != null ? `${num1.format(latest.cpuPercent)}%` : '—'}</strong></span>
+                    <span>CPU (5s avg): <strong className="text-white">{cpuDisplay != null ? `${num1.format(cpuDisplay)}%` : '—'}</strong></span>
                     <span>Memory used: <strong className="text-white">{latest.memoryMiB != null ? `${num1.format(latest.memoryMiB)} MiB` : '—'}</strong> / 4.0 GiB ref</span>
-                    <span>Idle headroom: <strong style={{ color: 'var(--tp-signal-text)' }}>{latest.cpuPercent != null ? `${num1.format(Math.max(0, 100 - latest.cpuPercent))}%` : '—'}</strong></span>
+                    <span>Idle headroom: <strong style={{ color: 'var(--tp-signal-text)' }}>{cpuDisplay != null ? `${num1.format(Math.max(0, 100 - cpuDisplay))}%` : '—'}</strong></span>
                   </div>
                 )}
                 {onNavigate && (
@@ -1343,7 +1678,7 @@ export default function MetricsView({
                   thresholdKey: 'cpu',
                   thresholdLabel: thresholds.cpu != null ? `${thresholds.cpu}% warn` : undefined,
                   investigate: 'investigation',
-                  series: [{ key: 'cpuPercent', name: 'CPU %', color: colors.cpu }],
+                  series: [{ key: 'cpuSmoothed', name: 'CPU % (5s avg)', color: colors.cpu }],
                 },
                 {
                   id: 'memory',
@@ -1455,7 +1790,7 @@ export default function MetricsView({
                             </button>
                           </div>
                         )}
-                        <MetricPlot
+                        <StablePlot
                           title={def.title}
                           data={points}
                           unit={def.unit}
@@ -1494,6 +1829,7 @@ export default function MetricsView({
                     <button type="button" aria-pressed={consumerMetric === 'memory'} onClick={() => setConsumerMetric('memory')}>Memory</button>
                   </div>
                 </div>
+                <p className="mb-2 text-xs text-slate-400">{consumerMetric === 'cpu' ? '5s CPU average' : 'Working set'} · Ranking updates every 2s</p>
                 {topConsumers.length ? (
                   <ul className="space-y-2">
                     {topConsumers.map((item) => {
@@ -1518,7 +1854,7 @@ export default function MetricsView({
                               </span>
                             </div>
                             <div className="h-[3px] w-full overflow-hidden rounded-full" style={{ background: 'var(--tp-surface-elevated)' }}>
-                              <div className="h-full rounded-full transition-all duration-300" style={{ width: `${pct}%`, backgroundColor: consumerMetric === 'cpu' ? colors.cpu : colors.memory }} />
+                              <div className="h-full rounded-full motion-safe:transition-[width] duration-300" style={{ width: `${pct}%`, backgroundColor: consumerMetric === 'cpu' ? colors.cpu : colors.memory }} />
                             </div>
                           </button>
                         </li>
@@ -1549,10 +1885,10 @@ export default function MetricsView({
                       <div>
                         <p className="mb-1 flex justify-between text-[11px] text-slate-400">
                           <span>CPU</span>
-                          <span className="tabular-nums text-white">{latest?.cpuPercent != null ? `${num1.format(latest.cpuPercent)}%` : '—'}</span>
+                          <span className="tabular-nums text-white">{cpuDisplay != null ? `${num1.format(cpuDisplay)}%` : '—'}</span>
                         </p>
                         <div className="h-[3px] overflow-hidden rounded-full" style={{ background: 'var(--tp-surface-elevated)' }}>
-                          <div className="h-full rounded-full" style={{ width: `${Math.min(100, latest?.cpuPercent ?? 0)}%`, backgroundColor: colors.cpu }} />
+                          <div className="h-full rounded-full motion-safe:transition-[width] duration-300" style={{ width: `${Math.min(100, cpuDisplay ?? 0)}%`, backgroundColor: colors.cpu }} />
                         </div>
                       </div>
                       <div>
@@ -1561,7 +1897,7 @@ export default function MetricsView({
                           <span className="tabular-nums text-white">{latest?.memoryMiB != null ? `${num0.format(latest.memoryMiB)}M` : '—'}</span>
                         </p>
                         <div className="h-[3px] overflow-hidden rounded-full" style={{ background: 'var(--tp-surface-elevated)' }}>
-                          <div className="h-full rounded-full" style={{ width: `${Math.min(100, ((latest?.memoryMiB ?? 0) / SOFT_MEMORY_CAP_MIB) * 100)}%`, backgroundColor: colors.memory }} />
+                          <div className="h-full rounded-full motion-safe:transition-[width] duration-300" style={{ width: `${Math.min(100, ((latest?.memoryMiB ?? 0) / SOFT_MEMORY_CAP_MIB) * 100)}%`, backgroundColor: colors.memory }} />
                         </div>
                       </div>
                     </div>
