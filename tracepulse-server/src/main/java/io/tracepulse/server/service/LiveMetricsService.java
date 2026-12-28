@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -46,12 +47,16 @@ public class LiveMetricsService {
     private final ClusterWorkloadService inventory;
     private final ClusterClientResolver clients;
     private final Map<String, Deque<WorkloadMetrics>> history = new ConcurrentHashMap<>();
-    private final Map<SseEmitter, Subscription> subscriptions = new ConcurrentHashMap<>();
+    private final Map<ResponseBodyEmitter, Subscription> subscriptions = new ConcurrentHashMap<>();
     private final Semaphore publishers = new Semaphore(8);
     private final java.util.Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private final ExecutorService collectionExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final ExecutorService deliveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicInteger rotation = new AtomicInteger();
+    private final Map<String, Inventory> inventories = new ConcurrentHashMap<>();
+    private record Inventory(long fetched, List<WorkloadEntity> rows) {}
+    private List<ClusterEntity> candidates = List.of();
+    private long refreshAt;
     private final Timer collectionTimer;
     private final Counter collectionFailures;
     private final Counter unavailableSamples;
@@ -71,9 +76,15 @@ public class LiveMetricsService {
         this.coalescedSnapshots = registry.counter("tracepulse.metrics.stream.coalesced");
     }
 
-    @Scheduled(fixedDelayString = "${tracepulse.metrics.interval-ms:500}", initialDelay = 2000)
-    public void collect() {
-        var candidates = clusters.findAll().stream().filter(cluster -> cluster.getMode() != ClusterMode.AGENT).toList();
+    @Scheduled(fixedRateString = "${tracepulse.metrics.interval-ms:500}", initialDelay = 2000)
+    public synchronized void collect() {
+        long now = System.nanoTime();
+        if (refreshAt == 0 || now - refreshAt >= 0) {
+            candidates = clusters.findAll().stream().filter(cluster -> cluster.getMode() != ClusterMode.AGENT).toList();
+            var active = candidates.stream().map(ClusterEntity::getId).collect(java.util.stream.Collectors.toSet());
+            inventories.keySet().retainAll(active);
+            refreshAt = now + TimeUnit.MILLISECONDS.toNanos(500);
+        }
         if (candidates.isEmpty()) return;
         int offset = Math.floorMod(rotation.getAndIncrement(), candidates.size());
         for (int index = 0; index < candidates.size(); index++) {
@@ -106,7 +117,13 @@ public class LiveMetricsService {
 
     private void collectCluster(ClusterEntity cluster) {
         long started = System.nanoTime();
-        var registered = workloads.findByClusterIdOrderByNamespaceAscNameAsc(cluster.getId());
+        // Only the collector uses this inventory. Management and authorization use fresh reads.
+        var cached = inventories.get(cluster.getId());
+        if (cached == null || started - cached.fetched() >= TimeUnit.MILLISECONDS.toNanos(500)) {
+            cached = new Inventory(started, workloads.findByClusterIdOrderByNamespaceAscNameAsc(cluster.getId()));
+            inventories.put(cluster.getId(), cached);
+        }
+        var registered = cached.rows();
         if (registered.isEmpty()) {
             publish(cluster, List.of(), elapsedMs(started));
             return;
@@ -179,10 +196,18 @@ public class LiveMetricsService {
     }
 
     public SseEmitter subscribe(String organization, String clusterId) {
+        return subscribe(organization, clusterId, false);
+    }
+
+    public SseEmitter subscribe(String organization, String clusterId, boolean delta) {
+        return (SseEmitter) subscribe(organization, clusterId, delta, false);
+    }
+
+    public ResponseBodyEmitter subscribe(String organization, String clusterId, boolean delta, boolean binary) {
         List<ClusterEntity> selection = clusterId == null
                 ? inventory.listClusters(organization) : List.of(inventory.getCluster(organization, clusterId));
-        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
-        Subscription subscription = new Subscription(organization, clusterId);
+        ResponseBodyEmitter emitter = binary ? new ResponseBodyEmitter(STREAM_TIMEOUT_MS) : new SseEmitter(STREAM_TIMEOUT_MS);
+        Subscription subscription = new Subscription(organization, clusterId, delta && clusterId != null);
         Runnable cleanup = () -> {
             subscription.closed.set(true);
             subscriptions.remove(emitter, subscription);
@@ -200,13 +225,13 @@ public class LiveMetricsService {
                         return view(w, point != null ? point : WorkloadMetrics.unavailable(
                                 Instant.now(), w.getDesiredReplicas(), w.getReadyReplicas()));
                     }).toList();
-            if (!send(emitter, SseEmitter.event().name("metrics").data(new Snapshot(cluster.getId(), Instant.now(), points, null)))) {
+            if (!send(emitter, new Snapshot(cluster.getId(), Instant.now(), points, null))) {
                 subscription.closed.set(true);
                 return emitter;
             }
         }
         if (selection.isEmpty()) {
-            if (!send(emitter, SseEmitter.event().comment("Connected"))) {
+            if (!send(emitter, null)) {
                 subscription.closed.set(true);
                 return emitter;
             }
@@ -233,7 +258,7 @@ public class LiveMetricsService {
         });
     }
 
-    private void startDelivery(SseEmitter emitter, Subscription subscription) {
+    private void startDelivery(ResponseBodyEmitter emitter, Subscription subscription) {
         if (subscription.closed.get() || !subscription.writing.compareAndSet(false, true)) return;
         try {
             deliveryExecutor.execute(() -> {
@@ -242,7 +267,11 @@ public class LiveMetricsService {
                         var next = subscription.pending.entrySet().stream().findFirst().orElse(null);
                         if (next == null) break;
                         if (!subscription.pending.remove(next.getKey(), next.getValue())) continue;
-                        if (!send(emitter, SseEmitter.event().name("metrics").data(next.getValue()))) return;
+                        var snapshot = next.getValue();
+                        var payload = subscription.payload(snapshot);
+                        if (payload == null) continue;
+                        if (!send(emitter, payload)) return;
+                        if (subscription.delta) subscription.previous = snapshot;
                     }
                 } finally {
                     subscription.writing.set(false);
@@ -254,9 +283,13 @@ public class LiveMetricsService {
         }
     }
 
-    private boolean send(SseEmitter emitter, SseEmitter.SseEventBuilder event) {
+    private boolean send(ResponseBodyEmitter emitter, Object event) {
         try {
-            emitter.send(event);
+            if (emitter instanceof SseEmitter sse) {
+                sse.send(event == null ? SseEmitter.event().comment("Connected") : SseEmitter.event().name("metrics").data(event));
+            } else if (event != null) {
+                emitter.send(MetricsWire.encode(event), org.springframework.http.MediaType.APPLICATION_OCTET_STREAM);
+            }
             return true;
         } catch (IOException | IllegalStateException ex) {
             streamWriteFailures.increment();
@@ -288,10 +321,50 @@ public class LiveMetricsService {
         private final Map<String, Snapshot> pending = new ConcurrentHashMap<>();
         private final AtomicBoolean writing = new AtomicBoolean();
         private final AtomicBoolean closed = new AtomicBoolean();
-        private Subscription(String organization, String clusterId) { this.organization = organization; this.clusterId = clusterId; }
+        private final boolean delta;
+        private Snapshot previous;
+        private Subscription(String organization, String clusterId, boolean delta) {
+            this.organization = organization;
+            this.clusterId = clusterId;
+            this.delta = delta;
+        }
+
+        // Compare against the last successful write, even when slow consumers skipped pending snapshots.
+        private Object payload(Snapshot next) {
+            if (!delta || previous == null || previous.workloads().size() != next.workloads().size()) return next;
+            var changed = new java.util.ArrayList<WorkloadSample>();
+            var times = new java.util.ArrayList<Instant>();
+            for (int i = 0; i < next.workloads().size(); i++) {
+                var row = next.workloads().get(i);
+                var old = previous.workloads().get(i);
+                if (!row.workloadId().equals(old.workloadId())) return next;
+                var s = row.sample();
+                times.add(s.timestamp());
+                if (!java.util.Objects.equals(row.name(), old.name())
+                        || !java.util.Objects.equals(row.namespace(), old.namespace())
+                        || !sameReading(s, old.sample())) changed.add(row);
+            }
+            if (changed.isEmpty() && next.timestamp().isBefore(previous.timestamp().plusSeconds(2))) return null;
+            if (changed.size() * 4 >= times.size() * 3) return next;
+            return new Delta(next.clusterId(), next.timestamp(), changed, next.collectionDurationMs(), times);
+        }
+
+        private static boolean sameReading(WorkloadMetrics a, WorkloadMetrics b) {
+            return a.desiredReplicas() == b.desiredReplicas() && a.readyReplicas() == b.readyReplicas()
+                    && java.util.Objects.equals(a.cpuPercent(), b.cpuPercent())
+                    && java.util.Objects.equals(a.memoryBytes(), b.memoryBytes())
+                    && java.util.Objects.equals(a.requestsPerSecond(), b.requestsPerSecond())
+                    && java.util.Objects.equals(a.p95LatencyMs(), b.p95LatencyMs())
+                    && java.util.Objects.equals(a.lastRequestCompletedAt(), b.lastRequestCompletedAt())
+                    && java.util.Objects.equals(a.requestScrapedAt(), b.requestScrapedAt())
+                    && java.util.Objects.equals(a.cpuScrapedAt(), b.cpuScrapedAt())
+                    && java.util.Objects.equals(a.memoryScrapedAt(), b.memoryScrapedAt());
+        }
         String organization() { return organization; }
         String clusterId() { return clusterId; }
     }
     public record Snapshot(String clusterId, Instant timestamp, List<WorkloadSample> workloads, Double collectionDurationMs) {}
+    public record Delta(String clusterId, Instant timestamp, List<WorkloadSample> workloads,
+                        Double collectionDurationMs, List<Instant> sampleTimes) {}
     public record WorkloadSample(String workloadId, String namespace, String name, WorkloadMetrics sample) {}
 }

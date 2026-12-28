@@ -74,6 +74,9 @@ public class WorkloadEntity {
     }
 
     public void syncFromCluster(String uid, int desiredReplicas, int readyReplicas, int availableReplicas, String image) {
+        if (java.util.Objects.equals(this.uid, uid) && java.util.Objects.equals(this.image, image)
+                && this.desiredReplicas == desiredReplicas && this.readyReplicas == readyReplicas
+                && this.availableReplicas == availableReplicas) return;
         this.uid = uid;
         this.desiredReplicas = desiredReplicas;
         this.readyReplicas = readyReplicas;

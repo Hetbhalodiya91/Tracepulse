@@ -33,20 +33,43 @@ public final class WorkloadMetricsCollector {
         Map<List<String>, Double[]> data = new HashMap<>();
         Map<List<String>, Instant[]> freshness = new HashMap<>();
         if (queryPrometheus && !workloads.isEmpty()) {
+            boolean fast = cluster.equals(System.getenv("TRACEPULSE_FAST_METRICS_CLUSTER"));
+            String window = fast ? "[2s]" : "[30s]";
+            String cpu = "tracepulse:workload_cpu_percent" + selector;
+            String memory = "tracepulse:workload_memory_bytes" + selector;
+            String cpuTime = "tracepulse:workload_cpu_scraped_at_seconds" + selector;
+            String memoryTime = "tracepulse:workload_memory_scraped_at_seconds" + selector;
+            if (fast) {
+                // Keep CPU as a percentage of requested cores. Join only pods with a
+                // measured rate and a CPU request, including during rolling updates.
+                String usage = "rate(campus_container_cpu_seconds_total" + selector + "[2s])";
+                String requests = "tracepulse:pod_cpu_requests_cores" + selector;
+                String byPod = " on(cluster,namespace,pod) ";
+                String byWorkload = " by(cluster,namespace,workload) ";
+                String fallback = " or on(cluster,namespace,workload) ";
+                String workingSet = "campus_container_working_set_bytes" + selector;
+                cpu = "(100 * sum" + byWorkload + "(" + usage + " and" + byPod + requests + ") / (sum"
+                        + byWorkload + "((0 * " + usage + " + 1) *" + byPod + "group_left " + requests
+                        + ") > 0))" + fallback + cpu;
+                memory = "sum" + byWorkload + "(" + workingSet + ")" + fallback + memory;
+                cpuTime = "min" + byWorkload + "(timestamp(campus_container_cpu_seconds_total" + selector
+                        + ") and" + byPod + requests + " and" + byPod + usage + ")" + fallback + cpuTime;
+                memoryTime = "min" + byWorkload + "(timestamp(" + workingSet + "))" + fallback + memoryTime;
+            }
             String[] expressions = {
-                    "max by (namespace, workload) (tracepulse:workload_cpu_percent" + selector + ")",
-                    "max by (namespace, workload) (tracepulse:workload_memory_bytes" + selector + ")",
-                    "sum by (namespace, workload) (rate(http_server_requests_seconds_count" + apiSelector + "[30s]))",
+                    "max by (namespace, workload) (" + cpu + ")",
+                    "max by (namespace, workload) (" + memory + ")",
+                    "sum by (namespace, workload) (rate(http_server_requests_seconds_count" + apiSelector + window + "))",
                     "1000 * histogram_quantile(0.95, sum by (namespace, workload, le) "
-                            + "(rate(http_server_requests_seconds_bucket" + apiSelector + "[30s])))",
+                            + "(rate(http_server_requests_seconds_bucket" + apiSelector + window + ")))",
                     "max by (namespace, workload, freshness_stage) ("
                             + "label_replace(campus_http_last_request_completed_timestamp_seconds" + selector
                             + ", \"freshness_stage\", \"observed\", \"namespace\", \".+\") or "
                             + "label_replace(timestamp(http_server_requests_seconds_count" + apiSelector + "), "
                             + "\"freshness_stage\", \"scraped\", \"namespace\", \".+\") or "
-                            + "label_replace(tracepulse:workload_cpu_scraped_at_seconds" + selector + ", "
+                            + "label_replace(" + cpuTime + ", "
                             + "\"freshness_stage\", \"cpu_scraped\", \"namespace\", \".+\") or "
-                            + "label_replace(tracepulse:workload_memory_scraped_at_seconds" + selector + ", "
+                            + "label_replace(" + memoryTime + ", "
                             + "\"freshness_stage\", \"memory_scraped\", \"namespace\", \".+\"))"
             };
             try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {

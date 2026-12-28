@@ -146,9 +146,7 @@ public class ClusterWorkloadService {
     public List<WorkloadEntity> discoverAndSyncWorkloads(String organizationId, String clusterId, String namespace) {
         ClusterEntity cluster = getCluster(organizationId, clusterId);
         if (cluster.getMode() != ClusterMode.AGENT) {
-            for (WorkloadSummary item : clientResolver.resolve(cluster).listDeployments(namespace)) {
-                upsertWorkload(clusterId, item);
-            }
+            syncWorkloads(clusterId, clientResolver.resolve(cluster).listDeployments(namespace));
             cluster.setStatus(ClusterStatus.CONNECTED);
             cluster.setLastHeartbeatAt(Instant.now());
             clusterRepository.save(cluster);
@@ -248,7 +246,7 @@ public class ClusterWorkloadService {
         cluster.setLastHeartbeatAt(Instant.now());
         clusterRepository.save(cluster);
         if (payload.workloads() != null) {
-            payload.workloads().forEach(workload -> upsertWorkload(cluster.getId(), workload));
+            syncWorkloads(cluster.getId(), payload.workloads());
         }
     }
 
@@ -259,10 +257,18 @@ public class ClusterWorkloadService {
         return workload;
     }
 
-    private void upsertWorkload(String clusterId, WorkloadSummary item) {
-        WorkloadEntity entity = workloadRepository
-                .findByClusterIdAndNamespaceAndName(clusterId, item.namespace(), item.name())
-                .orElseGet(() -> new WorkloadEntity(
+    private void syncWorkloads(String clusterId, List<WorkloadSummary> items) {
+        if (items.isEmpty()) return;
+        record Key(String namespace, String name) {}
+        var existing = new java.util.HashMap<Key, WorkloadEntity>();
+        for (var row : workloadRepository.findByClusterIdOrderByNamespaceAscNameAsc(clusterId)) {
+            existing.put(new Key(row.getNamespace(), row.getName()), row);
+        }
+        // Existing rows are managed by the surrounding transaction.
+        for (var item : items) {
+            var key = new Key(item.namespace(), item.name());
+            var entity = existing.computeIfAbsent(key, ignored ->
+                    workloadRepository.save(new WorkloadEntity(
                         clusterId,
                         item.namespace(),
                         item.name(),
@@ -272,15 +278,10 @@ public class ClusterWorkloadService {
                         item.readyReplicas(),
                         item.availableReplicas(),
                         item.image()
-                ));
-        entity.syncFromCluster(
-                item.uid(),
-                item.desiredReplicas(),
-                item.readyReplicas(),
-                item.availableReplicas(),
-                item.image()
-        );
-        workloadRepository.save(entity);
+                )));
+            entity.syncFromCluster(item.uid(), item.desiredReplicas(), item.readyReplicas(),
+                    item.availableReplicas(), item.image());
+        }
     }
 
     public record ScaleOutcome(WorkloadEntity workload, ScalingEventEntity event, ScaleResult result) {

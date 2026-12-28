@@ -20,6 +20,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class WorkloadMetricsCollectorTest {
     @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "TP_CHECK_CAMPUS", matches = "true")
+    void liveCampusReportsNewContainerSamples() throws Exception {
+        var collector = new WorkloadMetricsCollector(new PrometheusMetrics("http://127.0.0.1:19097"), 200);
+        var workloads = List.of("events", "tickets", "attendees", "notifications", "checkins").stream()
+                .map(name -> new WorkloadSummary(name, "tracepulse-demo", "campus-" + name, "Deployment",
+                        1, 1, 1, "demo", Map.of(), Instant.now())).toList();
+        var first = collector.collect("kind-campus-events", workloads, true);
+        Thread.sleep(600);
+        var second = collector.collect("kind-campus-events", workloads, true);
+        for (int i = 0; i < workloads.size(); i++) {
+            var sample = second.get(i).sample();
+            assertThat(sample.cpuPercent()).isNotNull();
+            assertThat(sample.memoryBytes()).isPositive();
+            assertThat(sample.cpuScrapedAt()).isAfter(first.get(i).sample().cpuScrapedAt());
+            assertThat(sample.memoryScrapedAt()).isAfter(first.get(i).sample().memoryScrapedAt());
+            assertThat(sample.requestsPerSecond()).isNotNull();
+        }
+    }
+
+    @Test
     void preservesAvailableMetricsWhenOnePrometheusQueryFails() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
