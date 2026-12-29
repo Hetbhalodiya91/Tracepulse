@@ -1,0 +1,36 @@
+rule_files:
+  - workload-rules.yml
+  - intelligence-rules.yml
+
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{cluster="cluster-id",namespace="demo",deployment="api"}'
+        values: '3+0x12'
+      - series: 'kube_deployment_status_replicas_ready{cluster="cluster-id",namespace="demo",deployment="api"}'
+        values: '2+0x12'
+      - series: 'kube_deployment_spec_replicas{cluster="other",namespace="demo",deployment="api"}'
+        values: '9+0x12'
+      - series: 'traces_service_graph_request_total{cluster="cluster-id",client_namespace="demo",server_namespace="data",client="api",server="db"}'
+        values: '0+30x12'
+      - series: 'traces_service_graph_request_failed_total{cluster="cluster-id",client_namespace="demo",server_namespace="data",client="api",server="db"}'
+        values: '0+3x12'
+    promql_expr_test:
+      - expr: |
+          (tracepulse:workload_desired_replicas{cluster="cluster-id",namespace="demo",workload="api"}
+           and (timestamp(tracepulse:workload_desired_replicas{cluster="cluster-id",namespace="demo",workload="api"}) >= time()-90))
+          or on(__name__,cluster,namespace,workload)
+          (tracepulse:workload_ready_replicas{cluster="cluster-id",namespace="demo",workload="api"}
+           and (timestamp(tracepulse:workload_ready_replicas{cluster="cluster-id",namespace="demo",workload="api"}) >= time()-90))
+        eval_time: 3m
+        exp_samples:
+          - labels: 'tracepulse:workload_desired_replicas{cluster="cluster-id",namespace="demo",workload="api"}'
+            value: 3
+          - labels: 'tracepulse:workload_ready_replicas{cluster="cluster-id",namespace="demo",workload="api"}'
+            value: 2
+      - expr: (tracepulse:service_graph_error_ratio > bool 0.0999) * (tracepulse:service_graph_error_ratio < bool 0.1001)
+        eval_time: 3m
+        exp_samples:
+          - labels: '{cluster="cluster-id",client_namespace="demo",server_namespace="data",client="api",server="db"}'
+            value: 1

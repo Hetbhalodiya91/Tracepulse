@@ -1,0 +1,125 @@
+groups:
+  - name: tracepulse-intelligence
+    interval: 15s
+    rules:
+      - record: tracepulse:workload_desired_replicas
+        expr: |
+          max by (cluster, namespace, workload) (
+            label_replace(kube_deployment_spec_replicas, "workload", "$1", "deployment", "(.+)")
+          )
+      - record: tracepulse:workload_ready_replicas
+        expr: |
+          max by (cluster, namespace, workload) (
+            label_replace(kube_deployment_status_replicas_ready, "workload", "$1", "deployment", "(.+)")
+          )
+      - record: tracepulse:workload_available_replicas
+        expr: |
+          max by (cluster, namespace, workload) (
+            label_replace(kube_deployment_status_replicas_available, "workload", "$1", "deployment", "(.+)")
+          )
+      - record: tracepulse:workload_cpu_usage_cores
+        expr: |
+          sum by (cluster, namespace, workload) (
+            tracepulse:pod_cpu_usage_cores * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_cpu_request_cores
+        expr: |
+          sum by (cluster, namespace, workload) (
+            tracepulse:pod_cpu_requests_cores * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_memory_request_bytes
+        expr: |
+          sum by (cluster, namespace, workload) (
+            sum by (cluster, namespace, pod) (
+              max by (cluster, namespace, pod, container) (kube_pod_container_resource_requests{resource="memory",unit="byte"})
+            ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_requests_per_second
+        expr: |
+          sum by (cluster, namespace, workload) (rate(http_server_requests_seconds_count{uri!~"/actuator(/.*)?|/metrics"}[2m]))
+      - record: tracepulse:workload_p95_latency_ms
+        expr: |
+          1000 * histogram_quantile(0.95, sum by (cluster, namespace, workload, le) (
+            rate(http_server_requests_seconds_bucket{uri!~"/actuator(/.*)?|/metrics"}[2m])
+          ))
+      - record: tracepulse:workload_error_ratio
+        expr: |
+          (
+            sum by (cluster, namespace, workload) (rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator(/.*)?|/metrics"}[2m]))
+            or 0 * tracepulse:workload_requests_per_second
+          ) / (tracepulse:workload_requests_per_second > 0)
+      - record: tracepulse:workload_cpu_throttle_ratio
+        expr: |
+          sum by (cluster, namespace, workload) (
+            sum by (cluster, namespace, pod) (
+              max by (cluster, namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m]))
+            ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          ) / (
+            sum by (cluster, namespace, workload) (
+              sum by (cluster, namespace, pod) (
+                max by (cluster, namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))
+              ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+            ) > 0
+          )
+      - record: tracepulse:workload_pod_restarts
+        expr: |
+          sum by (cluster, namespace, workload) (
+            sum by (cluster, namespace, pod) (
+              max by (cluster, namespace, pod, container) (increase(kube_pod_container_status_restarts_total[5m]))
+            ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_oom_events
+        expr: |
+          sum by (cluster, namespace, workload) (
+            sum by (cluster, namespace, pod) (
+              (
+                max by (cluster, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{reason="OOMKilled"})
+                * max by (cluster, namespace, pod, container) (increase(kube_pod_container_status_restarts_total[5m]))
+              ) or max by (cluster, namespace, pod, container) (increase(kube_pod_container_status_restarts_total[5m])) == 0
+            ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_crash_loop_pods
+        expr: |
+          sum by (cluster, namespace, workload) (
+            (
+              max by (cluster, namespace, pod) (kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"})
+              or 0 * max by (cluster, namespace, pod) (kube_pod_container_status_waiting)
+            ) * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_pending_pods
+        expr: |
+          sum by (cluster, namespace, workload) (
+            max by (cluster, namespace, pod) (kube_pod_status_phase{phase="Pending"})
+            * on (cluster, namespace, pod) group_left(workload) tracepulse:pod_workload
+          )
+      - record: tracepulse:workload_rollout_failed
+        expr: |
+          max by (cluster, namespace, workload) (
+            label_replace(kube_deployment_status_condition{condition="Progressing",status="false",reason="ProgressDeadlineExceeded"}, "workload", "$1", "deployment", "(.+)")
+          )
+  - name: tracepulse-service-graph
+    interval: 15s
+    rules:
+      - record: tracepulse:service_graph_requests_per_second
+        expr: |
+          sum by (cluster, client_namespace, server_namespace, client, server) (
+            rate(traces_service_graph_request_total{client_namespace!="",server_namespace!=""}[5m])
+          )
+      - record: tracepulse:service_graph_error_ratio
+        expr: |
+          (
+            sum by (cluster, client_namespace, server_namespace, client, server) (
+              rate(traces_service_graph_request_failed_total{client_namespace!="",server_namespace!=""}[5m])
+            )
+            or sum by (cluster, client_namespace, server_namespace, client, server) (
+              rate(traces_service_graph_request_total{failed="true",client_namespace!="",server_namespace!=""}[5m])
+            )
+            or 0 * sum by (cluster, client_namespace, server_namespace, client, server) (
+              rate(traces_service_graph_request_total{failed="false",client_namespace!="",server_namespace!=""}[5m])
+            )
+          ) / (tracepulse:service_graph_requests_per_second > 0)
+      - record: tracepulse:service_graph_p95_latency_ms
+        expr: |
+          1000 * histogram_quantile(0.95, sum by (cluster, client_namespace, server_namespace, client, server, le) (
+            rate(traces_service_graph_request_server_seconds_bucket{client_namespace!="",server_namespace!=""}[5m])
+          ))

@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    container_name: tracepulse-postgres
+    environment:
+      POSTGRES_DB: tracepulse
+      POSTGRES_USER: tracepulse
+      POSTGRES_PASSWORD: tracepulse_dev_password
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - tracepulse_pg_data:/var/lib/postgresql/data
+      - ./monitoring/postgres/init.sql:/docker-entrypoint-initdb.d/10-tracepulse.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tracepulse -d tracepulse"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: tracepulse-prometheus
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/workload-rules.yml:/etc/prometheus/workload-rules.yml:ro
+      - ./monitoring/prometheus/intelligence-rules.yml:/etc/prometheus/intelligence-rules.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://tracepulse:tracepulse_dev_password@postgres:5432/tracepulse?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: tracepulse-mailpit
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  tracepulse_pg_data:

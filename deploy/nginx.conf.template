@@ -1,0 +1,48 @@
+map $uri $tracepulse_auth_client {
+    default "";
+    ~^/api/v1/auth/(login|register)/?$ $binary_remote_addr;
+}
+limit_req_zone $tracepulse_auth_client zone=tracepulse_auth:10m rate=30r/m;
+
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off;
+    client_max_body_size 4m;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+    add_header Cross-Origin-Opener-Policy same-origin always;
+    add_header Cross-Origin-Resource-Policy same-origin always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:" always;
+
+    location = /status/ready {
+        limit_except GET { deny all; }
+        proxy_pass http://${TRACEPULSE_API_UPSTREAM}/actuator/health/readiness?;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 5s;
+    }
+
+    location /api/ {
+        limit_req zone=tracepulse_auth burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://${TRACEPULSE_API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 360s;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

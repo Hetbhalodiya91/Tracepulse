@@ -1,0 +1,25 @@
+rule_files:
+  - workload-rules.yml
+evaluation_interval: 1s
+tests:
+  - interval: 1s
+    input_series:
+      - series: 'kube_pod_owner{cluster="c",namespace="demo",pod="api-pod",owner_kind="ReplicaSet",owner_is_controller="true",owner_name="api-rs"}'
+        values: '1 1'
+      - series: 'kube_replicaset_owner{cluster="c",namespace="demo",replicaset="api-rs",owner_kind="Deployment",owner_is_controller="true",owner_name="api"}'
+        values: '1 1'
+      - series: 'container_cpu_usage_seconds_total{cluster="c",namespace="demo",pod="api-pod",container="web",image="app"}'
+        values: '0 1'
+      - series: 'container_memory_working_set_bytes{cluster="c",namespace="demo",pod="api-pod",container="web",image="app"}'
+        values: '100 110'
+    promql_expr_test:
+      - expr: tracepulse:workload_cpu_scraped_at_seconds
+        eval_time: 1s
+        exp_samples:
+          - labels: 'tracepulse:workload_cpu_scraped_at_seconds{cluster="c",namespace="demo",workload="api"}'
+            value: 1
+      - expr: tracepulse:workload_memory_scraped_at_seconds
+        eval_time: 1s
+        exp_samples:
+          - labels: 'tracepulse:workload_memory_scraped_at_seconds{cluster="c",namespace="demo",workload="api"}'
+            value: 1

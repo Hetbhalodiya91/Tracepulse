@@ -1,0 +1,48 @@
+server:
+  requireSeparateHosts: false
+  replicas: 1
+  enabled: true
+  image: tracepulse-server:local
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  existingSecret: ""
+  env:
+    TRACEPULSE_ALLOW_DIRECT_CLUSTERS: "false"
+    TRACEPULSE_INTELLIGENCE_ENABLED: "true"
+
+web:
+  replicas: 2
+  enabled: true
+  image: tracepulse-web:local
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  apiUpstream: ""
+  ingress:
+    enabled: false
+    className: nginx
+    host: ""
+    tlsSecret: ""
+    clusterIssuer: ""
+
+agent:
+  enabled: true
+  image: tracepulse-agent:local
+  resources:
+    requests: {cpu: 150m, memory: 256Mi}
+    limits: {memory: 768Mi}
+  replicas: 1
+  existingSecret: ""
+  env: {}
+
+backup:
+  enabled: false
+  schedule: "15 2 * * *"
+  image: tracepulse-backup:local
+  existingSecret: ""
+  existingClaim: ""
+  storageSize: ""
+  storageClass: ""
+  retentionDays: 30
+  monthlyRetentionDays: 365

@@ -25,3 +25,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Local failure drills contain disposable credentials, state and logs
+/tmp/phase1/
+/data/

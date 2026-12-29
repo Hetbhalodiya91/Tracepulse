@@ -1,0 +1,54 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: tracepulsescalers.autoscaling.tracepulse.io
+spec:
+  group: autoscaling.tracepulse.io
+  scope: Namespaced
+  names:
+    plural: tracepulsescalers
+    singular: tracepulsescaler
+    kind: TracePulseScaler
+    shortNames: [tps]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [deploymentName, policy]
+              properties:
+                deploymentName:
+                  type: string
+                  minLength: 1
+                policy:
+                  type: object
+                  required: [mode, minReplicas, maxReplicas, maxPodsPerMinute]
+                  properties:
+                    mode:
+                      type: string
+                      enum: [MONITOR, RECOMMEND, AUTOMATIC, PAUSED]
+                    minReplicas: {type: integer, minimum: 1, maximum: 10000}
+                    maxReplicas: {type: integer, minimum: 1, maximum: 10000}
+                    targetCpuPercent: {type: number, minimum: 0, exclusiveMinimum: true}
+                    targetRequestsPerSecondPerPod: {type: number, minimum: 0, exclusiveMinimum: true}
+                    targetMemoryBytesPerPod: {type: integer, format: int64, minimum: 1}
+                    scaleUpStabilizationSeconds: {type: integer, minimum: 0, maximum: 86400, default: 0}
+                    scaleDownStabilizationSeconds: {type: integer, minimum: 0, maximum: 86400, default: 300}
+                    maxPodsPerMinute: {type: integer, minimum: 1, maximum: 10000}
+                    connectionsPerPod: {type: integer, minimum: 0, default: 0}
+                  x-kubernetes-validations:
+                    - rule: "self.minReplicas <= self.maxReplicas"
+                      message: Minimum replicas must be at most maximum replicas
+                    - rule: "has(self.targetCpuPercent) || has(self.targetRequestsPerSecondPerPod) || has(self.targetMemoryBytesPerPod)"
+                      message: At least one metric target is required
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true

@@ -1,0 +1,24 @@
+# Merge into an operator-managed Prometheus configuration.
+# Apply the same authoritative UUID to the cAdvisor, application and kube-state-metrics scrape jobs for this cluster.
+rule_files:
+  - workload-rules.yml
+  - intelligence-rules.yml
+
+scrape_configs:
+  - job_name: tracepulse-service-graph
+    honor_labels: false
+    static_configs:
+      - targets: ['localhost:9464']
+        labels:
+          cluster: '00000000-0000-0000-0000-000000000000'
+    metric_relabel_configs:
+      - source_labels: [client_k8s_namespace_name]
+        regex: '(.+)'
+        target_label: client_namespace
+      - source_labels: [server_k8s_namespace_name]
+        regex: '(.+)'
+        target_label: server_namespace
+      - source_labels: [server_namespace, virtual_node]
+        regex: ';server'
+        target_label: server_namespace
+        replacement: external

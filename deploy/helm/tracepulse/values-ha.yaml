@@ -1,0 +1,6 @@
+server:
+  replicas: 2
+  requireSeparateHosts: true
+  env:
+    JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -XX:MaxGCPauseMillis=50 -XX:MaxRAMPercentage=55 -Xlog:gc"
+    TRACEPULSE_HISTORYCACHE_ENABLED: "true"

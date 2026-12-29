@@ -1,0 +1,31 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+connectors:
+  service_graph:
+    dimensions: [k8s.namespace.name]
+    latency_histogram_buckets: [5ms, 20ms, 100ms, 500ms, 1s, 3s, 10s]
+    store:
+      ttl: 10s
+      max_items: 10000
+    metrics_flush_interval: 15s
+    virtual_node_extra_label: true
+    virtual_node_peer_attributes: [peer.service.name, db.system.name]
+
+exporters:
+  prometheus:
+    endpoint: 127.0.0.1:9464
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [service_graph]
+    metrics:
+      receivers: [service_graph]
+      exporters: [prometheus]

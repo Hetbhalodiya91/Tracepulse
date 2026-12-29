@@ -1,0 +1,142 @@
+{{- if and .Values.web.enabled (not .Values.server.enabled) (not .Values.web.apiUpstream) }}
+{{- fail "web.apiUpstream is required when the dashboard is enabled without the control plane" }}
+{{- end }}
+{{- if and .Values.agent.enabled (ne (int .Values.agent.replicas) 1) }}
+{{- fail "One agent replica is supported per registration" }}
+{{- end }}
+{{- if hasKey .Values.server.env "TRACEPULSE_HA_ENABLED" }}
+{{- fail "Use server.replicas to configure leadership" }}
+{{- end }}
+{{- $release := .Release }}
+{{- range $name, $port := dict "server" 8080 "web" 8080 "agent" 8081 }}
+{{- $component := index $.Values $name }}
+{{- if $component.enabled }}
+{{- $fullName := print $release.Name "-" $name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}
+spec:
+  {{- if or (eq $name "server") (eq $name "agent") }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  replicas: {{ default 1 $component.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tracepulse
+      app.kubernetes.io/instance: {{ $release.Name }}
+      app.kubernetes.io/component: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tracepulse
+        app.kubernetes.io/instance: {{ $release.Name }}
+        app.kubernetes.io/component: {{ $name }}
+    spec:
+      {{- if ne $name "agent" }}
+      {{- if and (eq $name "server") $component.requireSeparateHosts (gt (int $component.replicas) 1) }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: {{ $release.Name }}
+                  app.kubernetes.io/component: server
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $release.Name }}
+              app.kubernetes.io/component: {{ $name }}
+      {{- end }}
+      terminationGracePeriodSeconds: 45
+      automountServiceAccountToken: {{ eq $name "agent" }}
+      {{- if eq $name "agent" }}
+      serviceAccountName: {{ $fullName }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ required (print $name ".image is required") $component.image | quote }}
+          resources:
+            {{- toYaml $component.resources | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              port: http
+              path: {{ if eq $name "web" }}/{{ else }}/actuator/health/readiness{{ end }}
+            periodSeconds: 5
+          startupProbe:
+            httpGet:
+              port: http
+              path: {{ if eq $name "web" }}/{{ else }}/actuator/health/liveness{{ end }}
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              port: http
+              path: {{ if eq $name "web" }}/{{ else }}/actuator/health/liveness{{ end }}
+            periodSeconds: 15
+          {{- if or (eq $name "server") $component.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ required (print $name ".existingSecret is required") $component.existingSecret }}
+          {{- end }}
+          env:
+            {{- if eq $name "server" }}
+            - name: TRACEPULSE_HA_ENABLED
+              value: {{ gt (int $component.replicas) 1 | quote }}
+            {{- end }}
+            {{- if eq $name "agent" }}
+            - name: SERVER_ADDRESS
+              value: "0.0.0.0"
+            - name: TRACEPULSE_AGENT_MODE
+              value: KUBERNETES
+            - name: TRACEPULSE_OPERATOR_ENABLED
+              value: "true"
+            - name: TRACEPULSE_AGENT_HTTP_API_ENABLED
+              value: "false"
+            - name: TRACEPULSE_OPERATOR_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- else if eq $name "web" }}
+            - name: TRACEPULSE_API_UPSTREAM
+              value: {{ default (printf "%s-server:8080" $release.Name) $component.apiUpstream | quote }}
+            {{- end }}
+            {{- range $key, $value := $component.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+{{- if ne $name "agent" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}
+spec:
+  selector:
+    app.kubernetes.io/name: tracepulse
+    app.kubernetes.io/instance: {{ $release.Name }}
+    app.kubernetes.io/component: {{ $name }}
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: http
+{{- end }}
+{{- end }}
+{{- end }}

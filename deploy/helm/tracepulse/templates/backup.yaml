@@ -1,0 +1,70 @@
+{{- if .Values.backup.enabled }}
+{{- if lt (int .Values.backup.retentionDays) 1 }}{{ fail "backup.retentionDays must be positive" }}{{ end }}
+{{- if and .Values.backup.existingClaim .Values.backup.storageSize }}
+{{- fail "Choose backup.existingClaim or backup.storageSize" }}
+{{- end }}
+{{- $claim := default (printf "%s-backups" .Release.Name) .Values.backup.existingClaim }}
+{{- if not .Values.backup.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.backup.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ required "Set backup.storageSize or backup.existingClaim" .Values.backup.storageSize | quote }}
+---
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            fsGroup: 70
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: dump
+              image: {{ required "Set backup.image to the TracePulse encrypted backup image" .Values.backup.image | quote }}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              envFrom:
+                - secretRef:
+                    name: {{ required "backup.existingSecret is required" .Values.backup.existingSecret | quote }}
+              env:
+                - name: DAILY_DAYS
+                  value: {{ .Values.backup.retentionDays | quote }}
+                - name: MONTHLY_DAYS
+                  value: {{ .Values.backup.monthlyRetentionDays | quote }}
+                - name: DAILY_LOOP
+                  value: "false"
+              volumeMounts:
+                - {name: backups, mountPath: /backups}
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ $claim | quote }}
+{{- end }}

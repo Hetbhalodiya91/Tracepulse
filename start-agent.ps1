@@ -23,10 +23,12 @@ if (-not $AgentJar) {
 if (-not (Test-Path -LiteralPath $AgentJar -PathType Leaf)) {
     throw 'Build the agent first with mvn -pl tracepulse-agent -am package -DskipTests.'
 }
-$java = Get-Command java.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+. (Join-Path $PSScriptRoot 'java-runtime.ps1')
+$java = Find-Java21Plus
+Write-Host "Using Java $($java.Version): $($java.Exe)"
 $kubectl = Get-Command kubectl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $java -or -not $kubectl) {
-    throw 'Java 21 and kubectl must be available on PATH.'
+if (-not $kubectl) {
+    throw 'kubectl must be available on PATH.'
 }
 
 $apiReady = $false
@@ -56,9 +58,10 @@ if (-not $Context) {
         throw 'Choose one of the Kubernetes contexts listed above.'
     }
 }
+$demoContext = $Context -cin @('kind-tracepulse-local', 'kind-campus-events')
 if (-not $Namespace) {
     $defaultNamespace = 'default'
-    if ($Context -eq 'kind-tracepulse-local') {
+    if ($demoContext) {
         $defaultNamespace = 'tracepulse-demo'
     }
     $Namespace = (Read-Host "Kubernetes namespace [$defaultNamespace]").Trim()
@@ -101,7 +104,7 @@ $portForward = $null
 $previousToken = $env:TRACEPULSE_AGENT_TOKEN
 $runtimeAgentJar = Join-Path ([IO.Path]::GetTempPath()) ("tracepulse-agent-{0}.jar" -f [Guid]::NewGuid())
 try {
-    $isDemo = $Context -eq 'kind-tracepulse-local' -and $Namespace -eq 'tracepulse-demo'
+    $isDemo = $demoContext -and $Namespace -eq 'tracepulse-demo'
     if ($isDemo -and (-not $PrometheusUrl -or $PrometheusUrl -eq 'http://127.0.0.1:9091')) {
         if (-not (Test-DemoPrometheus)) {
             $service = & $kubectl.Source --context $Context --namespace $Namespace --request-timeout=10s get service tracepulse-demo-prometheus --ignore-not-found -o name
@@ -142,7 +145,7 @@ try {
     Write-Host "Starting the outbound agent for $Context / $Namespace."
     Write-Host 'Keep this window open and check Agent enrollment for the first report.'
     $env:TRACEPULSE_AGENT_TOKEN = $token
-    & $java.Source @agentArgs
+    & $java.Exe @agentArgs
     if ($LASTEXITCODE -ne 0) { throw "The agent exited with code $LASTEXITCODE." }
 } finally {
     $env:TRACEPULSE_AGENT_TOKEN = $previousToken

@@ -1,0 +1,18 @@
+# Apply after chart defaults and before site-specific values.
+# Supply image digests, host, TLS and Secret references in the site values.
+production: true
+agent:
+  enabled: false
+server:
+  requireSeparateHosts: true
+  replicas: 2
+  image: ""
+web:
+  replicas: 2
+  image: ""
+  ingress:
+    enabled: true
+backup:
+  image: ""
+  enabled: true
+  storageSize: 20Gi

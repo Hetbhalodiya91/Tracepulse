@@ -1,0 +1,17 @@
+{{- if .Values.production }}
+{{- if or (not .Values.server.enabled) (lt (int .Values.server.replicas) 2) (not .Values.server.requireSeparateHosts) }}
+{{- fail "Production requires at least two server replicas on separate hosts" }}
+{{- end }}
+{{- if or (not .Values.web.enabled) (not .Values.web.ingress.enabled) (not .Values.backup.enabled) }}
+{{- fail "Production overlay requires web ingress and scheduled backups" }}
+{{- end }}
+{{- range $name := list "server" "web" "backup" }}
+{{- $component := index $.Values $name }}
+{{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" $component.image) }}
+{{- fail (printf "Pin %s.image to a published sha256 digest" $name) }}
+{{- end }}
+{{- end }}
+{{- if eq .Values.server.existingSecret .Values.backup.existingSecret }}
+{{- fail "Use separate server and backup Secrets" }}
+{{- end }}
+{{- end }}
