@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recovery-drill
+  namespace: tracepulse-demo
+  annotations:
+    tracepulse.io/allow-restart: "true"
+    tracepulse.io/allow-automatic-restart: "true"
+    tracepulse.io/database-independent: "true"
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: recovery-drill}
+  template:
+    metadata:
+      labels: {app: recovery-drill}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: workload
+          image: node:22-alpine
+          args: ["node", "/app/workload.mjs"]
+          env:
+            - {name: RECOVERY_DRILL, value: "true"}
+            - {name: SERVICE_NAME, value: recovery-drill}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {memory: 160Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - {name: scripts, mountPath: /app, readOnly: true}
+            - {name: drill, mountPath: /drill}
+      volumes:
+        - name: scripts
+          configMap: {name: measured-workloads}
+        - name: drill
+          emptyDir: {}

@@ -1,0 +1,13 @@
+apiVersion: autoscaling.tracepulse.io/v1alpha1
+kind: TracePulseScaler
+metadata:
+  name: ecommerce-api
+  namespace: tracepulse-demo
+spec:
+  deploymentName: ecommerce-api
+  policy:
+    mode: RECOMMEND
+    minReplicas: 2
+    maxReplicas: 10
+    targetCpuPercent: 70
+    maxPodsPerMinute: 2
