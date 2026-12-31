@@ -1,0 +1,40 @@
+TracePulse sample workload QA, 2026-12-12
+k6.exe v2.4.0, 10 VUs, 30 s, isolated kubectl port forward
+Exit status: 0
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 1894    62.818958/s
+    checks_succeeded...: 100.00% 1894 out of 1894
+    checks_failed......: 0.00%   0 out of 1894
+
+    ✓ sample workload serves HTTP 200
+
+    HTTP
+    http_req_duration..............: avg=7.96ms   min=1.05ms   med=5.58ms   max=195.5ms  p(90)=12.48ms  p(95)=17.01ms 
+      { expected_response:true }...: avg=7.96ms   min=1.05ms   med=5.58ms   max=195.5ms  p(90)=12.48ms  p(95)=17.01ms 
+    http_req_failed................: 0.00%  0 out of 1894
+    http_reqs......................: 1894   62.818958/s
+
+    EXECUTION
+    iteration_duration.............: avg=158.97ms min=151.33ms med=156.42ms max=352.64ms p(90)=164.27ms p(95)=169.35ms
+    iterations.....................: 1894   62.818958/s
+    vus............................: 10     min=10        max=10
+    vus_max........................: 10     min=10        max=10
+
+    NETWORK
+    data_received..................: 1.6 MB 54 kB/s
+    data_sent......................: 135 kB 4.5 kB/s
+
+
+

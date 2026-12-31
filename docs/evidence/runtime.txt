@@ -1,0 +1,55 @@
+2026-12-12T07:26:19.359Z QA source revision 77f7a7c
+2026-12-12T07:26:20.578Z Kubernetes {"context":"kind-tracepulse-qa-77f7a7c","version":"v1.37.0"}
+2026-12-12T07:26:28.030Z PostgreSQL 16.15
+2026-12-12T07:26:28.237Z Prometheus recording rule sample {"metric":{"__name__":"tracepulse:workload_cpu_percent","cluster":"tracepulse-qa-77f7a7c","namespace":"tracepulse-demo","workload":"ecommerce-api"},"value":[1797060388.107,"90"]}
+2026-12-12T07:26:41.764Z vite VITE v6.4.6  ready in 12836 ms
+2026-12-12T07:27:22.867Z server 2026-12-12T12:57:22.868+05:30  INFO 14612 --- [tracepulse-server] [           main] o.f.core.internal.command.DbMigrate      : Successfully applied 4 migrations to schema "public", now at version v4 (execution time 00:00.231s)
+2026-12-12T07:27:50.962Z server 2026-12-12T12:57:50.961+05:30  WARN 14612 --- [tracepulse-server] [           main] .s.s.UserDetailsServiceAutoConfiguration :
+2026-12-12T07:27:50.963Z server Using generated security password: [redacted]
+2026-12-12T07:27:54.566Z server 2026-12-12T12:57:54.565+05:30  INFO 14612 --- [tracepulse-server] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 52352 (http) with context path '/'
+2026-12-12T07:27:54.629Z server 2026-12-12T12:57:54.629+05:30  INFO 14612 --- [tracepulse-server] [           main] i.t.server.TracePulseServerApplication   : Started TracePulseServerApplication in 76.677 seconds (process running for 85.999)
+2026-12-12T07:27:55.232Z GET server /actuator/health {"status":200,"body":{"status":"UP"}}
+2026-12-12T07:27:55.612Z Flyway applied versions 1,2,3,4
+2026-12-12T07:27:55.725Z GET dashboard / 200
+2026-12-12T07:27:55.742Z Headless browser Chrome/159.0.8154.58
+2026-12-12T07:28:00.641Z Screenshot recommended-mode/01-dashboard-startup.png
+2026-12-12T07:28:03.342Z Browser registration and outbound enrollment {"registration":200,"clusterRegistration":200,"tokenIssue":200,"simulatedClusterSeeded":true}
+2026-12-12T07:28:15.432Z agent 2026-12-12T12:58:15.429+05:30  WARN 5184 --- [tracepulse-agent] [           main] ault ConfigurationService implementation : Configuration for reconciler 'scalerreconciler' was not found. Known reconcilers: None.
+2026-12-12T07:28:15.665Z agent 2026-12-12T12:58:15.665+05:30  WARN 5184 --- [tracepulse-agent] [io/v1alpha1] 46] i.f.k.c.dsl.internal.VersionUsageUtils   : The client is using resource type 'tracepulsescalers' with unstable version 'v1alpha1'
+2026-12-12T07:28:19.264Z agent 2026-12-12T12:58:19.263+05:30  INFO 5184 --- [tracepulse-agent] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 52354 (http) with context path '/'
+2026-12-12T07:28:19.310Z agent 2026-12-12T12:58:19.310+05:30  INFO 5184 --- [tracepulse-agent] [           main] i.t.agent.TracePulseAgentApplication     : Started TracePulseAgentApplication in 13.836 seconds (process running for 15.872)
+2026-12-12T07:28:20.057Z GET agent /actuator/health {"status":200,"body":{"status":"UP"}}
+2026-12-12T07:28:20.115Z GET agent /agent/v1/health {"status":200,"body":{"connected":true,"mode":"KUBERNETES","kubernetesVersion":"v1.37.0","namespaceCount":2,"message":"Connected to Kubernetes v1.37.0"}}
+2026-12-12T07:28:22.299Z Agent enrollment health {"mode":"AGENT","status":"CONNECTED","version":"v1.37.0","leaseAcquired":true}
+2026-12-12T07:28:22.337Z Control-plane workload sample {"timestamp":"2026-12-12T07:28:20.490688800Z","cpuPercent":90,"memoryBytes":null,"requestsPerSecond":null,"p95LatencyMs":null,"desiredReplicas":2,"readyReplicas":2}
+2026-12-12T07:28:24.144Z RECOMMEND configuration {"mode":"RECOMMEND","minReplicas":2,"maxReplicas":3,"targetCpuPercent":70,"targetRequestsPerSecondPerPod":null,"targetMemoryBytesPerPod":null,"scaleUpStabilizationSeconds":0,"scaleDownStabilizationSeconds":0,"maxPodsPerMinute":2,"connectionsPerPod":0}
+2026-12-12T07:28:24.145Z RECOMMEND preview {"status":200,"body":{"currentReplicas":2,"desiredReplicas":3,"cpuReplicas":3,"trafficReplicas":null,"memoryReplicas":null,"databaseCap":null,"action":"RECOMMEND","evaluatedAt":"2026-12-12T07:28:24.136670400Z"}}
+2026-12-12T07:28:24.563Z Screenshot recommended-mode/02-recommend-configuration.png
+2026-12-12T07:28:24.729Z RECOMMEND PUT policy {"status":200,"acknowledgement":"2026-12-12T07:28:24.660Z","preSaveToAckSeconds":0.095}
+2026-12-12T07:28:53.447Z RECOMMEND history {"decision":{"currentReplicas":2,"desiredReplicas":3,"cpuReplicas":3,"trafficReplicas":null,"memoryReplicas":null,"databaseCap":null,"action":"RECOMMEND","evaluatedAt":"2026-12-12T07:28:37.547017700Z"},"secondsFromSaveAckToAgentDecision":12.887,"secondsFromSaveAckToHistory":28.018}
+2026-12-12T07:28:53.449Z RECOMMEND TracePulseScaler {"mode":"RECOMMEND","generation":1,"observedGeneration":1,"status":"RECOMMEND","decision":{"action":"RECOMMEND","cpuReplicas":3,"currentReplicas":2,"desiredReplicas":3,"evaluatedAt":"2026-12-12T07:28:52.764102700Z"}}
+2026-12-12T07:28:53.451Z RECOMMEND Kubernetes deployment {"desired":2,"ready":2,"available":2}
+2026-12-12T07:28:53.494Z RECOMMEND scaling events {"status":200,"body":[]}
+2026-12-12T07:28:53.867Z Screenshot recommended-mode/03-recommend-decision-history.png
+2026-12-12T07:28:55.023Z AUTOMATIC configuration {"mode":"AUTOMATIC","minReplicas":2,"maxReplicas":3,"targetCpuPercent":70,"targetRequestsPerSecondPerPod":null,"targetMemoryBytesPerPod":null,"scaleUpStabilizationSeconds":0,"scaleDownStabilizationSeconds":0,"maxPodsPerMinute":2,"connectionsPerPod":0}
+2026-12-12T07:28:55.025Z AUTOMATIC preview before save (read-only) {"status":200,"body":{"currentReplicas":2,"desiredReplicas":3,"cpuReplicas":3,"trafficReplicas":null,"memoryReplicas":null,"databaseCap":null,"action":"SCALE","evaluatedAt":"2026-12-12T07:28:54.735872700Z"}}
+2026-12-12T07:28:55.419Z Screenshot automatic-agent-mode/01-automatic-preview.png
+2026-12-12T07:28:55.591Z AUTOMATIC PUT policy {"status":200,"acknowledgement":"2026-12-12T07:28:55.520Z","preSaveToAckSeconds":0.099}
+2026-12-12T07:29:23.821Z AUTOMATIC history {"decision":{"currentReplicas":2,"desiredReplicas":3,"cpuReplicas":3,"trafficReplicas":null,"memoryReplicas":null,"databaseCap":null,"action":"APPLIED","evaluatedAt":"2026-12-12T07:29:07.881562900Z"},"secondsFromSaveAckToAgentDecision":12.361,"secondsFromSaveAckToHistory":27.82}
+2026-12-12T07:29:23.823Z AUTOMATIC TracePulseScaler {"mode":"AUTOMATIC","generation":2,"observedGeneration":2,"status":"HOLD","decision":{"action":"HOLD","cpuReplicas":4,"currentReplicas":3,"desiredReplicas":3,"evaluatedAt":"2026-12-12T07:29:23.325165600Z"},"lastAppliedDecision":{"action":"APPLIED","cpuReplicas":3,"currentReplicas":2,"desiredReplicas":3,"evaluatedAt":"2026-12-12T07:29:07.881562900Z"}}
+2026-12-12T07:29:23.826Z AUTOMATIC Kubernetes deployment {"desired":3,"ready":3,"available":3}
+2026-12-12T07:29:24.050Z AUTOMATIC Kubernetes readiness verified {"desired":3,"ready":3,"available":3}
+2026-12-12T07:29:24.080Z AUTOMATIC scaling event {"previousReplicas":2,"desiredReplicas":3,"triggerSource":"AUTOMATIC","reason":"TracePulse agent","createdAt":"2026-12-12T07:29:22.988596Z"}
+2026-12-12T07:29:24.438Z Screenshot automatic-agent-mode/02-applied-decision-history.png
+2026-12-12T07:29:25.322Z Screenshot automatic-agent-mode/03-deployment-three-ready.png
+2026-12-12T07:29:26.161Z Screenshot automatic-agent-mode/04-scaling-event.png
+2026-12-12T07:29:26.181Z Invalid replica bounds PUT {"status":400,"message":"Invalid scaling mode, bounds, metric target, stabilization window, or rate limit"}
+2026-12-12T07:29:26.194Z No metric targets preview {"status":400,"message":"Configure at least one metric target"}
+2026-12-12T07:29:26.214Z Fractional replica count PUT {"status":400,"message":"Request body contains missing or invalid JSON values"}
+2026-12-12T07:29:26.229Z Anonymous policy list 401
+2026-12-12T07:29:26.300Z Outbound manual scaling rejected {"status":409,"message":"Use an agent-managed scaling policy for this cluster"}
+2026-12-12T07:29:26.397Z Simulated cluster preview {"currentReplicas":3,"desiredReplicas":3,"cpuReplicas":null,"trafficReplicas":null,"memoryReplicas":null,"databaseCap":null,"action":"METRICS_UNAVAILABLE","evaluatedAt":"2026-12-12T07:29:26.394631Z"}
+2026-12-12T07:29:26.422Z Agent PostgreSQL health {"status":"HEALTHY","observedAt":"2026-12-12T07:29:22.957480400Z","connections":{"usableConnections":82,"connectedClients":10,"saturated":false},"findings":[],"unavailableRules":["DB-004","DB-009","DB-010"]}
+2026-12-12T07:29:26.839Z Mailpit test delivery {"status":200,"subject":"[TracePulse] Test Alert Notification - QA Mailpit"}
+2026-12-12T07:29:26.840Z Browser uncaught exceptions 0
+2026-12-12T07:29:26.841Z End-to-end checks PASS

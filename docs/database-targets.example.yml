@@ -1,0 +1,48 @@
+﻿tracepulse:
+  database-monitor:
+    targets:
+      events:
+        cluster-id: ${TRACEPULSE_CLUSTER_ID}
+        namespace: tracepulse-demo
+        workload: campus-events
+        url: ${TRACEPULSE_EVENTS_DB_URL}
+        user: ${TRACEPULSE_EVENTS_DB_USER}
+        password: ${TRACEPULSE_EVENTS_DB_PASSWORD}
+        connection-headroom: 5
+        connections-per-pod: 5
+      attendees:
+        cluster-id: ${TRACEPULSE_CLUSTER_ID}
+        namespace: tracepulse-demo
+        workload: campus-attendees
+        url: ${TRACEPULSE_ATTENDEES_DB_URL}
+        user: ${TRACEPULSE_ATTENDEES_DB_USER}
+        password: ${TRACEPULSE_ATTENDEES_DB_PASSWORD}
+        connection-headroom: 5
+        connections-per-pod: 5
+      tickets:
+        cluster-id: ${TRACEPULSE_CLUSTER_ID}
+        namespace: tracepulse-demo
+        workload: campus-tickets
+        url: ${TRACEPULSE_TICKETS_DB_URL}
+        user: ${TRACEPULSE_TICKETS_DB_USER}
+        password: ${TRACEPULSE_TICKETS_DB_PASSWORD}
+        connection-headroom: 5
+        connections-per-pod: 5
+      notifications:
+        cluster-id: ${TRACEPULSE_CLUSTER_ID}
+        namespace: tracepulse-demo
+        workload: campus-notifications
+        url: ${TRACEPULSE_NOTIFICATIONS_DB_URL}
+        user: ${TRACEPULSE_NOTIFICATIONS_DB_USER}
+        password: ${TRACEPULSE_NOTIFICATIONS_DB_PASSWORD}
+        connection-headroom: 5
+        connections-per-pod: 5
+      checkins:
+        cluster-id: ${TRACEPULSE_CLUSTER_ID}
+        namespace: tracepulse-demo
+        workload: campus-checkins
+        url: ${TRACEPULSE_CHECKINS_DB_URL}
+        user: ${TRACEPULSE_CHECKINS_DB_USER}
+        password: ${TRACEPULSE_CHECKINS_DB_PASSWORD}
+        connection-headroom: 5
+        connections-per-pod: 5

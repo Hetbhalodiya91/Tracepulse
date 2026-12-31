@@ -1,0 +1,11 @@
+# Predictive Scaling
+
+Select a Deployment and a 15, 30 or 60 minute forecast horizon. Enter the per-pod request rate measured at acceptable latency and error rates. Use a Prometheus window ending within five minutes of the present. The resolution must evenly divide the horizon. Choose a longer, coarser window for seasonality and provide at least two complete prior periods.
+
+The moving average and exponential smoothing models use up to 24 recent observations. Trend fits a linear slope to that window. The seasonal model compares matching times on previous days and weeks. Backtesting compares earlier forecasts with later observations. Predictions display an empirical 90th-percentile absolute error band. A proposal requires recent traffic, a sufficiently low backtest error, a readiness duration or startup override, and a lower demand bound exceeding current configured capacity.
+
+Use **Preview with scaling safeguards** to evaluate a proposal against the current policy. Save a scheduled workload forecast in Recommend mode to recalculate it in the background. For a direct Kubernetes registration, automatic execution requires an administrator-authorized predictive policy, the server's TRACEPULSE_PREDICTIVE_AUTOMATION_ENABLED setting, an existing Automatic scaling policy and the Deployment annotation tracepulse.io/allow-predictive-scaling=true. Forecasts contribute to a scale-up target via the same scaling evaluator, database guard, stabilization and rate limits.
+
+The execution path checks current pod readiness, workload identity, proposal freshness and timing. It estimates additional resource fit from node allocatable resources and current pod requests. Unknown capacity, unsupported scheduling constraints, restricted nodes, resource quotas, missing inventory or stale evidence exclude forecast input and leave the reactive evaluation available. Prediction rules do not initiate scale-down. Outbound-agent predictive execution remains open.
+
+The API uses `POST /api/v1/forecasts`, the common job endpoints, and `POST /api/v1/forecasts/{id}/preview` with a scaling policy body. Expired forecasts fall back to the current reactive preview. [Historical telemetry setup](testing-and-validation.md)

@@ -1,0 +1,48 @@
+TracePulse QA evidence
+Source revision: 77f7a7c
+Run date: 2026-12-12 (Asia/Kolkata)
+
+Backend command: mvn.cmd -B -o package
+Environment: Maven 3.9.11, Java 21.0.8
+
+Extracted from the successful Maven reactor output:
+TracePulse ......................................... SUCCESS [  0.008 s]
+tracepulse-core .................................... SUCCESS [  2.156 s]
+tracepulse-agent ................................... SUCCESS [ 14.302 s]
+tracepulse-server .................................. SUCCESS [ 23.353 s]
+BUILD SUCCESS
+Total time: 40.303 s
+
+Surefire result fields:
+io.tracepulse.agent.kubernetes.Fabric8KubernetesClusterClientTest | tests=3 failures=0 errors=0 skipped=0 seconds=6.462
+io.tracepulse.agent.kubernetes.SimulatedKubernetesClusterClientTest | tests=2 failures=0 errors=0 skipped=0 seconds=0.051
+io.tracepulse.agent.service.ScalingEngineTest | tests=2 failures=0 errors=0 skipped=0 seconds=0.019
+io.tracepulse.agent.service.WorkloadMetricsCollectorTest | tests=1 failures=0 errors=0 skipped=0 seconds=0.429
+io.tracepulse.server.TracePulseServerIntegrationTest | tests=3 failures=0 errors=0 skipped=0 seconds=17.843
+
+Warning excerpt:
+Flyway upgrade recommended: H2 2.3.232 is newer than this version of Flyway and support has not been tested. The latest supported version of H2 is 2.2.224.
+The agent compile flagged Fabric8 Config.fromKubeconfig(String, String, String) as deprecated and marked for removal.
+
+Frontend commands:
+npm.cmd --prefix tracepulse-web ci --offline --no-audit --no-fund --cache <existing npm cache>
+npm.cmd run build (working directory tracepulse-web)
+Environment: Node 22.14.0, npm 11.11.0
+
+added 127 packages in 24s
+> tsc -b && vite build
+vite v6.4.6 building for production...
+2270 modules transformed.
+dist/index.html                   0.48 kB │ gzip:   0.32 kB
+dist/assets/index-C0n9ov10.css   26.14 kB │ gzip:   5.96 kB
+dist/assets/index-CNiPw3X9.js   781.11 kB │ gzip: 227.15 kB
+(!) Some chunks are larger than 500 kB after minification.
+built in 11.29s
+
+Deployment configuration commands:
+docker --context desktop-linux compose config --quiet
+Exit status 0
+helm lint deploy/helm/tracepulse --set server.existingSecret=tracepulse-qa-server --set agent.existingSecret=tracepulse-qa-agent
+Helm v4.3.3+gcd79a89
+1 chart(s) linted, 0 chart(s) failed
+[INFO] Chart.yaml: icon is recommended
