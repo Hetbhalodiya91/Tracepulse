@@ -72,7 +72,7 @@ The control plane and agent both use the same scaling engine in `tracepulse-core
 | [examples/sample-app](examples/sample-app) | NGINX deployment, sample scaler, monitoring manifests, and k6 script |
 | [docs](docs) | QA results, screenshots, and the earlier requirements comparison |
 | [pom.xml](pom.xml), [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml) | Maven reactor, runtime images, and local dependency configuration |
-| [start-local.bat](start-local.bat), [start-local.ps1](start-local.ps1) | Windows launcher scripts |
+| [start-local.bat](start-local.bat), [start-local.ps1](start-local.ps1), [CI workflow](.github/workflows/ci.yml) | Windows launcher scripts and GitHub Actions CI workflow (not yet run) |
 
 ### 6. Prerequisites
 
